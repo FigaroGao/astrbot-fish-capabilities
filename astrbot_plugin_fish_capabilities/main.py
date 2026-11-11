@@ -815,7 +815,7 @@ class FishCapabilities(Star):
         message=read_message() if read_message else ''
         def relevant(pattern):
             return read_message is None or bool(re.search(pattern,message or '',re.I))
-        hints='时间解释与日界使用 '+zone_name(self.config)+'。这些新增工具仅主人私聊，不用于公开泄露。交互式刷站、读视频和较慢查询会由工具在开始前先发一句简短回应，同一轮只发一次，不另外重复“收到/稍等”；这句不是完成回执。任务完成后按实际结果接着与主人聊，失败就简短说明，不假称已看过，也不只应一句就结束；不承诺离开本轮后仍在后台执行。刷到内容挑有意思的聊，不交长总结。'
+        hints='时间解释与日界使用 '+zone_name(self.config)+'。这些新增工具仅主人私聊，不用于公开泄露。交互式刷站、读视频和较慢查询会由工具在开始前先发一句简短回应，同一轮只发一次，不另外重复“收到/稍等”；这句不是完成回执。任务完成后按实际结果接着与主人聊，失败就简短说明，不假称已看过，也不只应一句就结束；不承诺离开本轮后仍在后台执行。刷到内容挑有意思的聊，不交长总结。刷站工具的opening由你根据这轮对话写一句自然接话，由工具发送；不要每次都用同样的好呀/收到开头，也不要刻意撒娇或编经历。'
         shared_hint=hints
         if self.config.get('self_regulation_enabled',False) and relevant(r'自检|状态|调节|行为偏好|检查程序'):hints+='你可以用fish_self_regulate查看并有限调节自己的行为，先status读允许值和revision再set；不为尝试而频繁调整。fish_self_check只读检查程序状态，有问题可报告进现有信箱，不能改代码、模型权重、权限、预算或审核，不运行终端；自检结果不是修复回执。'
         if self.config.get('canvas_enabled',False) and relevant(r'课程|作业|学校|canvas|课表'):hints+='课程简称关联与学校资料+个人进度联查用fish_course_context；先列课程、向主人核实简称对应的准确名称或代码后bind，冲突不自动覆盖。已关联后view可一次取学校作业/公告与少量进度笔记。单独查Canvas课程、作业要求/截止时间/本人提交状态、公告用fish_canvas按需查。先查课程ID，不猜、不每轮读取所有课程；与主人自己说的课程进度笔记区分来源。Token只在本机工具使用，不向主人索要粘贴到聊天，不将Canvas资料发到群或公开评论。'
@@ -1544,6 +1544,12 @@ class FishCapabilities(Star):
             logger.warning('FishCapabilities: tool failed; sensitive details suppressed')
             return json.dumps({'ok': False, 'reason': '能力执行失败，未自动重试；请由主人检查配置或网络。'}, ensure_ascii=False)
 
+    @staticmethod
+    def bili_opening(text):
+        # Generated in the existing tool call: no second model call or random catchphrase.
+        if not isinstance(text,str) or not text.strip() or len(text.strip())>60:return '我去看看'
+        return text.strip()
+
     async def acknowledge_work(self,event,text):
         """One brief owner-private acknowledgement before slow interactive I/O."""
         if not event.is_private_chat() or str(event.get_sender_id()) not in list(map(str,self.config.get('owners',[]))):return False
@@ -2046,11 +2052,12 @@ class FishCapabilities(Star):
         except Exception as exc:logger.warning('公共知识查询暂不可用: %s',type(exc).__name__)
 
     @filter.llm_tool(name='fish_bili_browse')
-    async def bili_browse(self, event: AstrMessageEvent, keyword: str = '', limit: int = 5,source: str = 'auto'):
+    async def bili_browse(self, event: AstrMessageEvent, keyword: str = '', limit: int = 5,source: str = 'auto',opening: str = ''):
         '''主人私聊B站候选。指定keyword搜索；不填默认小鲸账号首页推荐（启用时），可显式选公开热门；一次5至6条含标题简介时长，自行挑一条深读再考虑下一条，不要一次读十几条。
 
         Args:
             keyword(string): 搜索词，留空逛小鲸自己的推荐首页。
+            opening(string): 结合主人刚才的话，自然接一句再开始，最多60字。不套客服模板，不假称已看完，不承诺后台执行；此句由工具发送，不另发重复确认。
             source(string): auto自动、recommended账号首页或popular公开热门；带关键词时用auto。
             limit(number): 候选数，1 到 6，推荐5或6。
         '''
@@ -2058,7 +2065,7 @@ class FishCapabilities(Star):
             actor = self.enabled('bili', event, owner=True)
             if event.get_extra('fish_public_shelf_read') and not self.config.get('bili_owner_shelf_autonomous_enabled',False):raise CapabilityError('本轮已查看主人公开清单，不用它生成小鲸的推荐；请另开一轮按自己的兴趣逛站。')
             self.ledger.reserve(actor.conversation + ':bili', 'browse', self.turn(event) + ':browse', cooldown=0, hourly=12, per_turn_limit=3)
-            await self.acknowledge_work(event,'好呀，我去逛逛，看看有什么有意思的')
+            await self.acknowledge_work(event,self.bili_opening(opening))
             return await self.bili.browse(keyword,limit,source=source)
         return await self.run_tool(work)
 
@@ -2283,11 +2290,12 @@ class FishCapabilities(Star):
         return await self.run_tool(work)
 
     @filter.llm_tool(name='fish_bili_scroll')
-    async def bili_scroll(self,event: AstrMessageEvent,keyword: str = ''):
+    async def bili_scroll(self,event: AstrMessageEvent,keyword: str = '',opening: str = ''):
         '''主人私聊让小鲸刷B站、逛逛B站、挑个视频时，立即执行一轮选片、读资料、记忆与推荐。不用等定时器。
 
         已开启自主观看数量时，你决定每批看几条、是否继续下一批或停止，不固定最多3条；执行时间窗结束或取流失败则停止。最后只挑最多1条值得聊的，按现有授权决定评论。不是播放App视频；返回结果后正常回复主人，不要重复执行同一轮。
         Args:
+            opening(string): 结合当前对话自然接一句，最多60字；可回应主人的选题或语气，不报任务流程，不虚构已看内容，不另发重复确认。
             keyword(string): 主人指定的主题，空字符串表示自由选片。不填私聊、群聊或其他记忆内容。
         '''
         async def work():
@@ -2296,6 +2304,7 @@ class FishCapabilities(Star):
             if not isinstance(keyword,str) or len(keyword)>80:raise CapabilityError('选题请限制在80字以内。')
             turn=self.turn(event)
             self.ledger.reserve(actor.conversation+':bili-scroll','browse',turn,cooldown=120,hourly=4)
+            await self.acknowledge_work(event,self.bili_opening(opening))
             previews=[]
             async def deliver(text):previews.append(text)
             duty=BiliDuty(self.bili,self.bili_comments,self.config,self.bili_generate,deliver,actions=self.bili_actions)

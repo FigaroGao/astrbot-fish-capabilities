@@ -49,3 +49,12 @@ async def test_backend_failure_is_not_reported_as_done(plugin):
     result=json.loads(await plugin.bili_read(e,'fixture'))
     assert result['ok'] is False
     assert len(trace)==1 and '看过' not in trace[0][1]
+
+async def test_browse_uses_contextual_opening_without_extra_generation(plugin):
+    trace=[];e=sending_event(trace);plugin.config['bili_enabled']=True
+    async def browse(*a,**k):return {'items':[]}
+    plugin.bili=SimpleNamespace(browse=browse)
+    await plugin.bili_browse(e,opening='那我找找有没有别的贝斯演奏')
+    assert trace==[('sent','那我找找有没有别的贝斯演奏')]
+    assert plugin.bili_opening('x'*61)=='我去看看'
+    assert plugin.bili_opening(None)=='我去看看'
