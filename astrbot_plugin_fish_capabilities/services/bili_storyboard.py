@@ -190,7 +190,7 @@ class Storyboard:
                     if scanned:candidates=scanned
                 except asyncio.CancelledError:raise
                 except Exception:scan_status={'source':'preview_only','scan_status':'unavailable','limitation':'真实视频检查失败，保留预览，不能保证图片完整。'}
-            result=await self.read_pages(candidates,ads,plan_status,scan_status,character_context)
+            result=await self.read_pages(candidates,ads,plan_status,scan_status,character_context,deadline=packet.get('_visual_deadline'))
             result['character_matches']=characters;result['character_meme_context']=meme_context
             return result
         # Preserve the entire existing gallery branch above. Ordinary videos
@@ -234,12 +234,15 @@ class Storyboard:
                 'character_matches':characters,'character_meme_context':meme_context,'scene_fallback':scene_fallback,
                 'full_video_watched':False,'full_video_downloaded':False,'audio_heard':False}
 
-    async def read_pages(self,candidates,ads,plan_status,scan_status,character_context=''):
+    async def read_pages(self,candidates,ads,plan_status,scan_status,character_context='',*,deadline=None):
         """Read every discovered page, not another spread(..., nine)."""
         pages=distinct([p for p in candidates if not excluded(p,ads)])
         selected=pages[:48];results=[];unread=[p['id'] for p in pages[48:]];partial=[]
         manifests=[];ad_pages=[]
         for offset in range(0,len(selected),6):
+            if deadline is not None and deadline - asyncio.get_running_loop().time() <= 3:
+                unread.extend(p['id'] for p in selected[offset:])
+                break
             batch=selected[offset:offset+6]
             # Each page is sent individually at retained source resolution.
             paths=[await asyncio.to_thread(self.save,p['image']) for p in batch]
@@ -253,10 +256,18 @@ class Storyboard:
                     '"explicit_promotion":false,"confidence":0,"reason":""}]}，一张图一个条目，不能合并跳页。'
                     '\n'+guidance()+'\n实际图片：'+json.dumps(manifest,ensure_ascii=False))
             try:
-                output=parsed(await self.generate(prompt+character_context,paths,'bili_gallery_page',3200))
+                if deadline is None:
+                    response=await self.generate(prompt+character_context,paths,'bili_gallery_page',3200)
+                else:
+                    async with asyncio.timeout_at(deadline - 2):
+                        response=await self.generate(prompt+character_context,paths,'bili_gallery_page',3200)
+                output=parsed(response)
                 rows=output.get('pages',[])
                 if not isinstance(rows,list):rows=[]
             except asyncio.CancelledError:raise
+            except TimeoutError:
+                unread.extend(p['id'] for p in selected[offset:])
+                break
             except Exception:rows=[]
             for p in batch:
                 matching=[r for r in rows if isinstance(r,dict) and r.get('id')==p['id']]
