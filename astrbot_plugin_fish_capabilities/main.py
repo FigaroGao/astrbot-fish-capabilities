@@ -50,7 +50,7 @@ from .services.group_quiet import GroupQuiet, install_send_guard
 from .services.timing import activity_timing, poll_delay
 from .services.local_time import local_zone, zone_name
 from .services.bili_dynamic_replies import DynamicReplies
-from .services.companionship import COMPANION_STYLE,scene_hint,REST_BOUNDARY,BILI_COMMENT_STYLE,shared_bili_hint,CASUAL_STYLE,wants_video_topic
+from .services.companionship import COMPANION_STYLE,scene_hint,REST_BOUNDARY,BILI_COMMENT_STYLE,shared_bili_hint,CASUAL_STYLE,wants_video_topic,private_time_hint
 from .services.timetable import Timetable
 from .services.activity_timeline import ActivityTimeline
 from .services.memory_editor import MemoryEditor
@@ -1988,6 +1988,11 @@ class FishCapabilities(Star):
         style=CASUAL_STYLE if private_text else COMPANION_STYLE
         if style not in (req.system_prompt or ''):
             req.system_prompt=(req.system_prompt or '')+'\n'+style
+        if private_text and str(event.get_sender_id()) in list(map(str,self.config.get('owners',[]))):
+            from datetime import datetime
+            timing_hint=private_time_hint(datetime.now(local_zone(self.config)))
+            if timing_hint not in req.system_prompt:
+                req.system_prompt+='\n'+timing_hint
         if (not private_text or re.search(r'睡|晚安|作息|熬夜',text)) and REST_BOUNDARY not in req.system_prompt:
             req.system_prompt+='\n'+REST_BOUNDARY
         hint=scene_hint(text) if not private_text else ''
