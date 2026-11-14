@@ -7,6 +7,7 @@
   "history_remote_fallback": false,
   "weather_enabled": false,
   "bili_enabled": false,
+  "bili_audio_enabled": false,
   "bili_daily_reads": 10,
   "meme_enabled": false,
   "media_cooldown_seconds": 180,

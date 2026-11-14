@@ -40,7 +40,7 @@ async def test_optional_subtitle_http_failure_keeps_metadata_and_visual_route(mo
     from astrbot_plugin_fish_capabilities.services.bilibili import BiliBackend
     class Video:
         def __init__(self,**kwargs):pass
-        async def get_subtitle(self,**kwargs):raise PublicRequestError(412)
+        async def get_player_info(self,**kwargs):raise PublicRequestError(412)
         async def get_danmakus(self,**kwargs):return []
     monkeypatch.setitem(sys.modules,'bilibili_api',types.SimpleNamespace(video=types.SimpleNamespace(Video=Video)))
     backend=BiliBackend();backend.credential=lambda:None
