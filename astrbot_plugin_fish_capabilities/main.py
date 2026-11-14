@@ -50,7 +50,7 @@ from .services.group_quiet import GroupQuiet, install_send_guard
 from .services.timing import activity_timing, poll_delay
 from .services.local_time import local_zone, zone_name
 from .services.bili_dynamic_replies import DynamicReplies
-from .services.companionship import COMPANION_STYLE,scene_hint,REST_BOUNDARY,BILI_COMMENT_STYLE,shared_bili_hint,CASUAL_STYLE,wants_video_topic,private_time_hint,routine_duration_hint
+from .services.companionship import COMPANION_STYLE,scene_hint,REST_BOUNDARY,BILI_COMMENT_STYLE,shared_bili_hint,CASUAL_STYLE,wants_video_topic,private_time_hint,routine_duration_hint,routine_durations
 from .services.timetable import Timetable
 from .services.activity_timeline import ActivityTimeline
 from .services.memory_editor import MemoryEditor
@@ -1978,6 +1978,33 @@ class FishCapabilities(Star):
             return await self.knowledge.search(query)
         return await self.run_tool(work)
 
+    @filter.llm_tool(name='fish_routine_duration')
+    async def fish_routine_duration(self, event: AstrMessageEvent, activity: str, minutes: int, evidence: str):
+        """主人私聊自然说到一项活动通常多久，或明确纠正已有估计时，按语义保存。
+        例如“我洗漱一般一刻钟”可更新洗漱为15分钟。一次经历、转述、假设和疑问不写入。
+
+        Args:
+            activity(string): 简短活动名称，已有同义条目时沿用原名。
+            minutes(number): 主人给出的通常用时，换算成整数分钟。
+            evidence(string): 主人当前消息中同时提到活动和用时的原话，逐字引用。
+        """
+        async def work():
+            self.enabled('companionship', event, owner=True)
+            if not event.is_private_chat() or event.get_group_id():
+                raise CapabilityError('日常用时只在主人私聊更新。')
+            name = activity.strip()
+            if not 1 <= len(name) <= 24 or any(ch in name for ch in '\r\n'):
+                raise CapabilityError('活动名须为1至24字。')
+            bounded_int(minutes, 1, 720, '日常用时')
+            quote = evidence.strip()
+            if len(quote) < 4 or quote not in event.get_message_str():
+                raise CapabilityError('需要当前消息里的实际用时原话。')
+            if not re.search(r'分钟|钟头|小时|一刻钟|半个钟|半钟|半小时|半个小时|刻钟|\d+\s*分', quote):
+                raise CapabilityError('这段原话里没有明确的用时。')
+            routine_durations(self.root/'routine-durations.sqlite3', (name, minutes))
+            return {'ok': True, 'activity': name, 'minutes': minutes}
+        return await self.run_tool(work)
+
     @filter.on_llm_request(priority=95)
     async def support_companionship(self,event: AstrMessageEvent,req):
         try:self.enabled('companionship',event)
@@ -1995,7 +2022,13 @@ class FishCapabilities(Star):
                 req.system_prompt+='\n'+timing_hint
             if event.is_private_chat() and not event.get_group_id():
                 try:
-                    duration_hint=routine_duration_hint(self.root/'routine-durations.sqlite3',text)
+                    req.system_prompt += (
+                        '\n主人用自然话明确说自己的通常用时或纠正旧估计，直接用 fish_routine_duration。'
+                        '日程、课程进度、笔记和记忆更正也按用户语义选择已有工具，不要求固定命令。'
+                        '区分随口提及与有意安排。未明确授权的提醒、删除或公开操作不执行。'
+                        '用工具回执确认结果。'
+                    )
+                    duration_hint=routine_duration_hint(self.root/'routine-durations.sqlite3')
                     if duration_hint:
                         from astrbot.core.agent.message import TextPart
                         req.extra_user_content_parts.append(TextPart(text=duration_hint).mark_as_temp())
