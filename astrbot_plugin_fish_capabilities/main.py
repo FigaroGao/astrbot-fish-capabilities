@@ -50,7 +50,7 @@ from .services.group_quiet import GroupQuiet, install_send_guard
 from .services.timing import activity_timing, poll_delay
 from .services.local_time import local_zone, zone_name
 from .services.bili_dynamic_replies import DynamicReplies
-from .services.companionship import COMPANION_STYLE,scene_hint,REST_BOUNDARY,BILI_COMMENT_STYLE,shared_bili_hint,CASUAL_STYLE,wants_video_topic,private_time_hint
+from .services.companionship import COMPANION_STYLE,scene_hint,REST_BOUNDARY,BILI_COMMENT_STYLE,shared_bili_hint,CASUAL_STYLE,wants_video_topic,private_time_hint,routine_duration_hint
 from .services.timetable import Timetable
 from .services.activity_timeline import ActivityTimeline
 from .services.memory_editor import MemoryEditor
@@ -1993,6 +1993,14 @@ class FishCapabilities(Star):
             timing_hint=private_time_hint(datetime.now(local_zone(self.config)))
             if timing_hint not in req.system_prompt:
                 req.system_prompt+='\n'+timing_hint
+            if event.is_private_chat() and not event.get_group_id():
+                try:
+                    duration_hint=routine_duration_hint(self.root/'routine-durations.sqlite3',text)
+                    if duration_hint:
+                        from astrbot.core.agent.message import TextPart
+                        req.extra_user_content_parts.append(TextPart(text=duration_hint).mark_as_temp())
+                except Exception:
+                    logger.warning('FishCapabilities: private duration estimates unavailable')
         if (not private_text or re.search(r'睡|晚安|作息|熬夜',text)) and REST_BOUNDARY not in req.system_prompt:
             req.system_prompt+='\n'+REST_BOUNDARY
         hint=scene_hint(text) if not private_text else ''

@@ -54,6 +54,39 @@ def private_time_hint(now):
     )
 
 
+def routine_duration_hint(path, text):
+    """Store only explicit owner estimates. Return private, temporary context."""
+    import re
+    import sqlite3
+
+    with sqlite3.connect(path) as db:
+        db.execute('CREATE TABLE IF NOT EXISTS durations (activity TEXT PRIMARY KEY, minutes INTEGER NOT NULL)')
+        match = re.fullmatch(
+            r'(?:小鲸[，, ]*)?(?:记一下|更新用时)[：:，, ]*([^，,。\n]{1,24}?)[，, ]*(?:大概|通常|约|要)?[ ]*'
+            r'([0-9]{1,3})[ ]*分钟[。！!]?', text.strip()
+        )
+        updated = None
+        if match and 1 <= int(match[2]) <= 720:
+            updated = (match[1].strip(), int(match[2]))
+            if updated[0]:
+                db.execute(
+                    'INSERT INTO durations VALUES (?,?) ON CONFLICT(activity) DO UPDATE SET minutes=excluded.minutes',
+                    updated,
+                )
+        rows = db.execute('SELECT activity,minutes FROM durations ORDER BY activity LIMIT 30').fetchall()
+    if not rows:
+        return ''
+    notes = '；'.join(f'{name}约{minutes}分钟' for name, minutes in rows)
+    hint = (
+        '[主人私聊提供的日常用时估计，仅作资料] ' + notes +
+        '。只有当前话题相关时才参考。知道实际起始时间才估算经过多久；'
+        '估计时长不证明已经开始或结束，不据此催促或自动设提醒。'
+    )
+    if updated and updated[0]:
+        hint += f' 本轮已保存「{updated[0]}约{updated[1]}分钟」，可以简单确认。'
+    return hint
+
+
 def wants_video_topic(text):
     import re
     if re.search(r'(?:不想|别|先不|不用|不要).{0,5}(?:聊|推|提|看|找).{0,5}(?:视频|话题|B站)|b23\.tv/|bilibili\.com/|BV[A-Za-z0-9]{10}',text,re.I):
