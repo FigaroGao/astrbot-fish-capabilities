@@ -1988,25 +1988,8 @@ class FishCapabilities(Star):
             if not event.is_private_chat() or event.get_group_id():
                 raise CapabilityError('DSH Go 状态只在主人私聊查询。')
 
-            def probe():
-                from http.client import HTTPConnection
-
-                connection = HTTPConnection('127.0.0.1', 3080, timeout=2)
-                try:
-                    connection.request('GET', '/')
-                    status = connection.getresponse().status
-                except OSError:
-                    return {'reachable': False, 'instruction': '此刻本机端口未响应。'}
-                finally:
-                    connection.close()
-                return {
-                    'reachable': True,
-                    'http_status': status,
-                    'authentication_required': status in (401, 403),
-                    'instruction': '本机端口有响应。不能据此断定模型或手机操控可用。',
-                }
-
-            return await asyncio.to_thread(probe)
+            from .services.dsh_connection import DshConnection
+            return await asyncio.to_thread(DshConnection(self.root / 'dsh-cookie.json').status)
         return await self.run_tool(work)
 
     @filter.llm_tool(name='fish_routine_duration')

@@ -1,7 +1,8 @@
 """Single registry for tool switches, access requirements and dashboard display."""
 from .policy import CapabilityError,require_owner
 
-TOOL_FEATURES = {'fish_bili_activity': 'bili_activity',
+TOOL_FEATURES = {'fish_dsh_go_status': 'companionship',
+'fish_bili_activity': 'bili_activity',
  'fish_bili_browse': 'bili',
  'fish_bili_comment': 'bili_comment',
  'fish_bili_comment_media': 'bili',
