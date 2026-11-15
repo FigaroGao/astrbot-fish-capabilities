@@ -1978,6 +1978,37 @@ class FishCapabilities(Star):
             return await self.knowledge.search(query)
         return await self.run_tool(work)
 
+    @filter.llm_tool(name='fish_dsh_go_status')
+    async def fish_dsh_go_status(self, event: AstrMessageEvent):
+        """仅主人私聊。查询同一设备上 DSH Go 的本机引擎是否响应。
+        这只能验证本机端口，不能证明已登录模型、会话可用或有手机操控权限。
+        """
+        async def work():
+            self.enabled('companionship', event, owner=True)
+            if not event.is_private_chat() or event.get_group_id():
+                raise CapabilityError('DSH Go 状态只在主人私聊查询。')
+
+            def probe():
+                from http.client import HTTPConnection
+
+                connection = HTTPConnection('127.0.0.1', 3080, timeout=2)
+                try:
+                    connection.request('GET', '/')
+                    status = connection.getresponse().status
+                except OSError:
+                    return {'reachable': False, 'instruction': '此刻本机端口未响应。'}
+                finally:
+                    connection.close()
+                return {
+                    'reachable': True,
+                    'http_status': status,
+                    'authentication_required': status in (401, 403),
+                    'instruction': '本机端口有响应。不能据此断定模型或手机操控可用。',
+                }
+
+            return await asyncio.to_thread(probe)
+        return await self.run_tool(work)
+
     @filter.llm_tool(name='fish_routine_duration')
     async def fish_routine_duration(self, event: AstrMessageEvent, activity: str, minutes: int, evidence: str):
         """主人私聊自然说到一项活动通常多久，或明确纠正已有估计时，按语义保存。
