@@ -1,0 +1,17 @@
+{
+  "name": "dsh-xiaojing-bridge",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "index.js",
+  "description": "Explicitly configured local Xiaojing bridge",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  }
+}

@@ -73,7 +73,7 @@ class DshConnection:
         except (OSError, ValueError, HTTPException):
             return {'state': 'pairing_failed'}
 
-    def status(self):
+    def auth_headers(self):
         headers = {}
         try:
             if self.path.is_symlink() or self.path.stat().st_size > 16384:
@@ -87,6 +87,10 @@ class DshConnection:
                     headers['Cookie'] = value
         except (OSError, ValueError, TypeError):
             pass
+        return headers
+
+    def status(self):
+        headers = self.auth_headers()
         try:
             status, _ = self._exchange('/', headers)
             return {'reachable': True, 'http_status': status,
