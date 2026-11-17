@@ -30,11 +30,11 @@ export async function executionProbe(tools, id) {
     return {tool,completed:false,reason:failureReason(error)}
   }
 }
-export async function sessionProbe(ctx, cwd, timeout = 25000) {
-  let handle, off, timer
+export async function runAnalysis(ctx, cwd, task, timeout = 25000) {
+  let handle, off, timer, removeGuard
   try {
     const selection = ctx.agentDefaultModel.currentSelection()
-    if (!selection?.provider || !selection?.model) return 'model_unavailable'
+    if (!selection?.provider || !selection?.model) return {state:'model_unavailable'}
     handle = await ctx.agents.create({
       sessionId: randomUUID(),
       meta: {cwd},
@@ -42,6 +42,9 @@ export async function sessionProbe(ctx, cwd, timeout = 25000) {
     })
     const agent = handle.agent
     await ctx.permissionPresets.set(agent.session, 'read-only')
+    removeGuard = ctx.tools.guard(exec => exec.agent?.session?.id === agent.session.id
+      ? 'Tool execution disabled for text analysis' : undefined)
+    if (typeof removeGuard !== 'function') throw new Error('Tool guard unavailable')
     let answer = ''
     return await new Promise((resolve, reject) => {
       off = ctx.on('session/event', (session, event) => {
@@ -51,25 +54,31 @@ export async function sessionProbe(ctx, cwd, timeout = 25000) {
             .map(p => p.text).join('').trim() || answer
         }
         if (event.type === 'turn/end') {
-          resolve(event.data?.reason?.kind === 'completed' && answer === '42' ? 'passed' : 'unexpected_result')
+          resolve(event.data?.reason?.kind === 'completed' && answer
+            ? {state:'completed', text:answer.slice(0, 3000)} : {state:'failed'})
         }
       })
       timer = setTimeout(() => {
-        resolve('timeout')
+        resolve({state:'timeout'})
         try { agent.cancel({kind:'user'}) } catch {}
       }, timeout)
       Promise.resolve(agent.followup({
         id:randomUUID(), role:'user', source:{kind:'user'},
-        content:[{type:'text',text:'What is 19 + 23? Reply with only the number. Do not use tools.'}],
+        content:[{type:'text',text:task}],
       })).catch(reject)
     })
   } catch {
-    return 'session_error'
+    return {state:'session_error'}
   } finally {
     clearTimeout(timer)
     off?.()
-    try { await handle?.dispose() } catch {}
+    try { await handle?.dispose() } finally { removeGuard?.() }
   }
+}
+export async function sessionProbe(ctx, cwd, timeout) {
+  const result = await runAnalysis(ctx, cwd, 'What is 19 + 23? Reply with only the number. Do not use tools.', timeout)
+  if (result.state !== 'completed') return result.state
+  return result.text === '42' ? 'passed' : 'unexpected_result'
 }
 export function apply(ctx, config = {}) {
   const endpoint = 'http://127.0.0.1:3081'
@@ -86,9 +95,16 @@ export function apply(ctx, config = {}) {
     if (stopped || busy) return
     busy = true
     try {
-      const {job} = await post('/bridge/poll',{capabilities:['probe'],tool_names:toolNames(ctx.tools)})
+      const {job} = await post('/bridge/poll',{capabilities:['probe','analysis'],tool_names:toolNames(ctx.tools)})
       if (!job || stopped) return
       if (typeof job.id !== 'string' || job.id.length > 128 || completed.has(job.id)) return
+      if (job.kind === 'analysis') {
+        if (typeof job.text !== 'string' || job.text.length > 2000) return
+        const analysis = await runAnalysis(ctx, mkdtempSync('/tmp/xiaojing-dsh-'),
+          'Analyze only the supplied text. Do not use tools or access outside data.\n\n' + job.text)
+        await post('/bridge/result',{id:job.id,analysis})
+        return
+      }
       if (job.kind !== 'probe' || !Array.isArray(job.names) || job.names.length > 32 || job.names.some(x => typeof x !== 'string' || !/^[a-zA-Z0-9_.-]{1,100}$/.test(x))) return
       const result = Object.fromEntries(job.names.map(n => [n,ctx.tools.get(n)!==undefined]))
       const execution = await executionProbe(ctx.tools, job.id+'-cwd')

@@ -1,4 +1,7 @@
-"""Authenticated loopback probe bridge. No model or tool execution endpoints."""
+"""Authenticated loopback status and owner analysis bridge."""
+import asyncio
+import threading
+import uuid
 import hmac
 import json
 import time
@@ -16,6 +19,9 @@ class ProbeState:
         self.tool_names=[]
         self.execution=None
         self.session_probe=None
+        self.lock = threading.Lock()
+        self.analysis = None
+        self.analysis_supported = False
     def handle(self,path,authorization,body):
         if not hmac.compare_digest(authorization, 'Bearer '+self.key): return 401, {}
         if not isinstance(body,dict): return 400, {}
@@ -24,8 +30,31 @@ class ProbeState:
             if not isinstance(names,list) or len(names)>256 or any(not isinstance(n,str) or not re.fullmatch(r'[A-Za-z0-9_.:/-]{1,120}',n) for n in names):return 400, {}
             self.tool_names=names
             self.last_seen=time.time()
+            with self.lock:
+                capabilities = body.get('capabilities')
+                self.analysis_supported = isinstance(capabilities, list) and 'analysis' in capabilities
+                if self.analysis_supported and self.analysis and not self.analysis['claimed']:
+                    self.analysis['claimed'] = True
+                    return 200, {'job': self.analysis['job']}
             return 200, {'job':None if self.result is not None else self.job}
         if path=='/bridge/result':
+            if 'analysis' in body:
+                with self.lock:
+                    task, result = self.analysis, body['analysis']
+                    if not task or not task['claimed'] or body.get('id') != task['job']['id']:
+                        return 409, {}
+                    if not isinstance(result, dict) or result.get('state') not in (
+                        'completed', 'failed', 'timeout', 'model_unavailable', 'session_error'
+                    ):
+                        return 400, {}
+                    clean = {'state': result['state']}
+                    if clean['state'] == 'completed':
+                        if not isinstance(result.get('text'), str) or not 1 <= len(result['text']) <= 3000:
+                            return 400, {}
+                        clean['text'] = result['text']
+                    if task['result'] is None:
+                        task['result'] = clean
+                    return 200, {'accepted': True}
             result=body.get('result')
             if body.get('id')!=self.job['id'] or not isinstance(result,dict) or set(result)!=set(self.job['names']) or any(type(v) is not bool for v in result.values()):return 400, {}
             execution=body.get("execution")
@@ -71,10 +100,37 @@ class ProbeService:
         key=self.root/'pairing.key'
         if not key.is_file() or key.is_symlink():return False
         state=ProbeState(key.read_text().strip(),['web_search','web_fetch','android_screenshot','android_tap'])
+        self.state=state
         self.server=make_server(state,self.root/'status.json',self.port)
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True,name='xiaojing-dsh-probe')
         self.thread.start()
         return True
+    async def analyze(self, text, timeout=42):
+        if not self.server:
+            return {'state': 'offline'}
+        state = self.state
+        with state.lock:
+            if not state.analysis_supported or time.time() - state.last_seen > 35:
+                return {'state': 'offline'}
+            if state.analysis is not None:
+                return {'state': 'busy'}
+            task = {'job': {'id': uuid.uuid4().hex, 'kind': 'analysis', 'text': text},
+                    'claimed': False, 'result': None}
+            state.analysis = task
+        try:
+            async with asyncio.timeout(timeout):
+                while self.server:
+                    with state.lock:
+                        if task['result'] is not None:
+                            return task['result']
+                    await asyncio.sleep(0.2)
+        except TimeoutError:
+            return {'state': 'timeout'}
+        finally:
+            with state.lock:
+                state.analysis = None
+        return {'state': 'offline'}
+
     def close(self):
         if self.server is None:return
         self.server.shutdown();self.server.server_close();self.thread.join(timeout=6)

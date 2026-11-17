@@ -22,3 +22,29 @@ def test_lifecycle_and_auth(tmp_path):
 
 def test_no_pairing_no_listener(tmp_path):
     assert ProbeService(tmp_path,0).start() is False
+
+@pytest.mark.asyncio
+async def test_analysis_is_claimed_once_and_accepts_only_matching_result(tmp_path):
+    import asyncio
+
+    (tmp_path / 'pairing.key').write_text('a' * 32)
+    service = ProbeService(tmp_path, 0)
+    service.start()
+    try:
+        state = service.state
+        auth = 'Bearer ' + 'a' * 32
+        poll = {'capabilities': ['analysis']}
+        state.handle('/bridge/poll', auth, poll)
+        running = asyncio.create_task(service.analyze('Explain why ice floats.'))
+        await asyncio.sleep(0)
+        assert await service.analyze('A second request') == {'state': 'busy'}
+        assert state.handle('/bridge/poll', '', poll)[0] == 401
+        job = state.handle('/bridge/poll', auth, poll)[1]['job']
+        assert job['text'] == 'Explain why ice floats.'
+        assert state.handle('/bridge/poll', auth, poll)[1]['job']['kind'] == 'probe'
+        response = {'state': 'completed', 'text': 'Ice is less dense.'}
+        assert state.handle('/bridge/result', auth, {'id': 'wrong', 'analysis': response})[0] == 409
+        assert state.handle('/bridge/result', auth, {'id': job['id'], 'analysis': response})[0] == 200
+        assert await running == response
+    finally:
+        service.close()

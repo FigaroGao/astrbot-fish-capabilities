@@ -2006,6 +2006,25 @@ class FishCapabilities(Star):
             return status
         return await self.run_tool(work)
 
+    @filter.llm_tool(name='fish_dsh_analyze')
+    async def fish_dsh_analyze(self, event: AstrMessageEvent):
+        """主人私聊明确说“用DSH分析”或“让DSH分析”时，把本条消息交给 DSH 做纯文本分析。"""
+        async def work():
+            self.enabled('companionship', event, owner=True)
+            if not event.is_private_chat() or event.get_group_id():
+                raise CapabilityError('DSH 分析只在主人私聊使用。')
+            message = event.get_message_str().strip()
+            match = re.fullmatch(r'(?:小鲸[，, ]*)?(?:用|让|叫)\s*DSH\s*(?:帮我)?(?:分析|想想)[：:\s]*(.+)', message, re.I | re.S)
+            if not match:
+                raise CapabilityError('请在本条消息明确写出要交给 DSH 分析的内容。')
+            task = match.group(1).strip()
+            if not task or len(task.encode('utf-16-le')) > 4000:
+                raise CapabilityError('单次分析内容须为 1 至 2000 个字符。')
+            if not getattr(self, 'dsh_probe', None):
+                return {'state': 'offline'}
+            return await self.dsh_probe.analyze(task)
+        return await self.run_tool(work)
+
     @filter.llm_tool(name='fish_routine_duration')
     async def fish_routine_duration(self, event: AstrMessageEvent, activity: str, minutes: int, evidence: str):
         """主人私聊自然说到一项活动通常多久，或明确纠正已有估计时，按语义保存。
