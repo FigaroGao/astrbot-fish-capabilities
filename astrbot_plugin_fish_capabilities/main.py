@@ -2007,27 +2007,28 @@ class FishCapabilities(Star):
         return await self.run_tool(work)
 
     @filter.llm_tool(name='fish_dsh_web_search')
-    async def fish_dsh_web_search(self, event: AstrMessageEvent):
-        """主人私聊明确说“用DSH搜索：主题”时，交给 DSH 搜索公开网页。"""
+    async def fish_dsh_web_search(self, event: AstrMessageEvent, query: str):
+        """仅主人私聊。用户要查资料、核对出处或询问需要实时资料的问题时，可用 DSH 搜索公开网页。
+        按用户自然语言理解意图，无需说 DSH 或使用固定句式。用返回的来源组织回答；查不到就如实说明。
+
+        Args:
+            query(string): 提炼成一条精简的公开搜索关键词。只带回答问题所需的公开信息，不带聊天原文、私人记忆、账号或密钥。
+        """
         async def work():
             self.enabled('companionship', event, owner=True)
             if not event.is_private_chat() or event.get_group_id():
                 raise CapabilityError('DSH 搜索只在主人私聊使用。')
-            message = event.get_message_str().strip()
-            match = re.fullmatch(r'(?:小鲸[，, ]*)?(?:用|让|叫)\s*DSH\s*(?:帮我)?(?:搜索|搜一下|搜)[：:\s]*(.+)', message, re.I)
-            if not match:
-                raise CapabilityError('请在本条消息写出要用 DSH 搜索的公开主题。')
-            query = match.group(1).strip()
-            if not query or len(query.encode('utf-16-le')) > 800:
-                raise CapabilityError('搜索主题须为 1 至 400 个字符。')
+            term = query.strip()
+            if not term or len(term.encode('utf-16-le')) > 800 or '\n' in term or '\r' in term:
+                raise CapabilityError('搜索主题须为一行，长度为 1 至 400 个字符。')
             if not getattr(self, 'dsh_probe', None):
                 return {'state': 'offline'}
-            return await self.dsh_probe.analyze(query, kind='search')
+            return await self.dsh_probe.analyze(term, kind='search')
         return await self.run_tool(work)
 
     @filter.llm_tool(name='fish_dsh_tablet_apps')
     async def fish_dsh_tablet_apps(self, event: AstrMessageEvent):
-        """主人在私聊明确问平板上有哪些应用时，通过 DSH 读取应用列表。"""
+        """仅主人私聊。当用户问平板装了哪些应用、或想确认某个应用在不在平板上时，通过 DSH 读取应用列表，无需固定说法。"""
         async def work():
             self.enabled('companionship', event, owner=True)
             if not event.is_private_chat() or event.get_group_id():
