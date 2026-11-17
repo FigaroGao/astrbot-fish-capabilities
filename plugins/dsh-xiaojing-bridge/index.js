@@ -273,7 +273,7 @@ export function apply(ctx, config = {}) {
         const cases = {
           files: ['Use write to create probe.txt containing xiaojing, then read it with read. Report the content.', ['write', 'read']],
           web: ['Use web_fetch to read https://www.iana.org/domains/reserved. Then say why the domains are reserved based on the page.', ['web_fetch']],
-          input: ['The foreground app must be Android Settings. Observe it. If it is not Settings, stop. Tap only the Settings search box, type xj-test-713 into it, do not submit or open any result, and reply only DONE. Use mcp__phone__tap (not tap_xy) and mcp__phone__type. Follow all device approval requests.', [['mcp__phone__tap', 'mcp__phone__tap_xy'], 'mcp__phone__type']],
+          input: ['Observe the foreground screen. Only proceed if it is a web browser showing about:blank or example.com. Tap only the browser address field and type xj-test-824. Do not press Enter or select any suggestion. Use mcp__phone__tap or mcp__phone__tap_xy, then mcp__phone__type. If an action fails or needs approval, stop instead of retrying. Reply DONE only if the text was entered.', [['mcp__phone__tap', 'mcp__phone__tap_xy'], 'mcp__phone__type']],
           apps: ['Call mcp__phone__apps once to list apps. Reply only DONE after the tool succeeds.', ['mcp__phone__apps']],
         }
         const selected = Object.hasOwn(cases, fixture || 'files') ? cases[fixture || 'files'] : null
