@@ -6,11 +6,28 @@ export function toolNames(tools) {
   if (!Array.isArray(definitions)) return []
   return [...new Set(definitions.map(x => x?.name).filter(n => typeof n === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(n)))].slice(0, 256)
 }
+function failureReason(error) {
+  const message = [error?.code, error?.name, error?.message].filter(x => typeof x === 'string').join(' ')
+  if (/scope|context|session|workspace|cwd/i.test(message)) return 'context'
+  if (/permission|approv|denied|forbidden/i.test(message)) return 'permission'
+  if (/timeout|abort/i.test(message)) return 'timeout'
+  if (/not found|unknown tool|not available/i.test(message)) return 'unavailable'
+  return 'execution_error'
+}
 export async function executionProbe(tools, id) {
+  const tool = 'working_directory'
   try {
-    const result = await tools.execute({callId:id,name:'working_directory',arguments:{},signal:AbortSignal.timeout(5000)})
-    return {tool:'working_directory',completed:result != null && result.isError !== true}
-  } catch { return {tool:'working_directory',completed:false} }
+    const batch = await tools.execute({
+      calls: [{type:'tool-call', id, name:tool, arguments:'{}'}],
+      signal: AbortSignal.timeout(5000),
+    })
+    const result = batch?.results?.find?.(entry => entry?.callId === id)?.result
+    if (result != null && result.isError !== true && !result.error) return {tool,completed:true}
+    const message = result?.content?.find?.(part => part?.type === 'text')?.text
+    return {tool,completed:false,reason:failureReason(result?.error ?? {message})}
+  } catch (error) {
+    return {tool,completed:false,reason:failureReason(error)}
+  }
 }
 export function apply(ctx, config = {}) {
   const endpoint = 'http://127.0.0.1:3081'

@@ -9,8 +9,9 @@ test('only bounded unique tool names leave registry', () => {
 import { executionProbe } from '../index.js'
 test('execution probe fixed tool and no private contents returned', async () => {
  let call
- const result=await executionProbe({execute:async c=>{call=c;return {content:[{text:'/private/path'}]}}},'test')
- assert.equal(call.name,'working_directory');assert.deepEqual(call.arguments,{})
+ const result=await executionProbe({execute:async c=>{call=c;return {results:[{callId:'test',result:{content:[{text:'/private/path'}]}}]}}},'test')
+ assert.deepEqual(call.calls,[{type:'tool-call',id:'test',name:'working_directory',arguments:'{}'}])
  assert.deepEqual(result,{tool:'working_directory',completed:true})
- assert.equal((await executionProbe({execute:async()=>({isError:true})},'x')).completed,false)
+ assert.equal((await executionProbe({execute:async()=>({results:[]})},'x')).completed,false)
+ assert.equal((await executionProbe({execute:async()=>({results:[{callId:'x',result:{isError:true}}]})},'x')).completed,false)
 })

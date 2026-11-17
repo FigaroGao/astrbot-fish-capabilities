@@ -31,6 +31,9 @@ class ProbeState:
             if execution is not None:
                 if not isinstance(execution,dict) or execution.get("tool")!="working_directory" or type(execution.get("completed")) is not bool:return 400, {}
                 self.execution={"tool":"working_directory","completed":execution["completed"]}
+                reason = execution.get("reason")
+                if reason in ("context", "permission", "timeout", "unavailable", "execution_error"):
+                    self.execution["reason"] = reason
             self.result=result
             return 200, {'accepted':True}
         return 404, {}
