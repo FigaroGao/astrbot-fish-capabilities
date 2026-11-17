@@ -20,6 +20,7 @@ class ProbeState:
         self.execution=None
         self.session_probe=None
         self.apps_probe=None
+        self.search_probe=None
         self.lock = threading.Lock()
         self.analysis = None
         self.analysis_supported = set()
@@ -33,7 +34,7 @@ class ProbeState:
             self.last_seen=time.time()
             with self.lock:
                 capabilities = body.get('capabilities')
-                self.analysis_supported = {name for name in ('analysis', 'apps') if isinstance(capabilities, list) and name in capabilities}
+                self.analysis_supported = {name for name in ('analysis', 'apps', 'search') if isinstance(capabilities, list) and name in capabilities}
                 if self.analysis and self.analysis['job']['kind'] in self.analysis_supported and not self.analysis['claimed']:
                     self.analysis['claimed'] = True
                     return 200, {'job': self.analysis['job']}
@@ -71,6 +72,9 @@ class ProbeState:
             apps = body.get("apps_probe")
             if apps in ("tool_passed", "tool_failed", "tool_not_called", "timeout", "session_error", "model_unavailable"):
                 self.apps_probe = apps
+            search = body.get("search_probe")
+            if search in ("completed", "tool_failed", "tool_not_called", "timeout", "session_error", "model_unavailable"):
+                self.search_probe = search
             self.result=result
             return 200, {'accepted':True}
         return 404, {}
@@ -87,7 +91,7 @@ def make_server(state, output, port=3081):
                 status,result=state.handle(self.path,self.headers.get('Authorization',''),body)
                 if status==200:
                     temp=output.with_suffix('.tmp')
-                    temp.write_text(json.dumps({'last_seen':state.last_seen,'result':state.result,'tool_names':state.tool_names,'execution':state.execution,'session_probe':state.session_probe,'apps_probe':state.apps_probe}),encoding='utf-8')
+                    temp.write_text(json.dumps({'last_seen':state.last_seen,'result':state.result,'tool_names':state.tool_names,'execution':state.execution,'session_probe':state.session_probe,'apps_probe':state.apps_probe,'search_probe':state.search_probe}),encoding='utf-8')
                     temp.replace(output)
             except (ValueError,OSError):status,result=400,{}
             raw=json.dumps(result).encode()
