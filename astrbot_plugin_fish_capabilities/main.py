@@ -2006,6 +2006,24 @@ class FishCapabilities(Star):
             return status
         return await self.run_tool(work)
 
+    @filter.llm_tool(name='fish_dsh_delegate')
+    async def fish_dsh_delegate(self, event: AstrMessageEvent, task: str):
+        """仅主人私聊。需要同时查公开网页和查看平板应用时，把相关任务一起交给 DSH，由它选用工具。
+        Args:
+            task(string): 主人当前请求的简短任务，只包含完成任务需要的信息。不要传入私有记忆、凭据或聊天历史。
+        """
+        async def work():
+            self.enabled('companionship', event, owner=True)
+            if not event.is_private_chat() or event.get_group_id():
+                raise CapabilityError('DSH 委托只在主人私聊使用。')
+            content = task.strip()
+            if not content or len(content.encode('utf-16-le')) > 2000:
+                raise CapabilityError('委托内容须为 1 至 1000 个字符。')
+            if not getattr(self, 'dsh_probe', None):
+                return {'state': 'offline'}
+            return await self.dsh_probe.analyze(content, kind='delegate')
+        return await self.run_tool(work)
+
     @filter.llm_tool(name='fish_dsh_web_search')
     async def fish_dsh_web_search(self, event: AstrMessageEvent, query: str):
         """仅主人私聊。用户要查资料、核对出处或询问需要实时资料的问题时，可用 DSH 搜索公开网页。
