@@ -33,6 +33,21 @@ class DshTasks:
         await self._call('session/prompt',{'sessionId':session_id,'requestId':request_id,'mode':'queue','content':[{'type':'text','text':text}]})
         return {'state':'accepted','request_id':request_id,'completed':False}
 
+    async def result(self, session_id, request_id):
+        """Read one isolated session; only a durable turn end is completion."""
+        projection = await self._call('session/projections', {'sessionId': session_id})
+        seq = projection.get('asOfSeq') if isinstance(projection, dict) else None
+        if type(seq) is not int or seq < 0:
+            return {'state': 'pending'}
+        page = await self._call('session/page', {
+            'address': {'kind': 'session', 'sessionId': session_id},
+            'throughSeq': seq,
+            'maxMessages': 80,
+        })
+        if not isinstance(page, dict) or not isinstance(page.get('records'), list):
+            raise DshRpcError('DSH invalid history page')
+        return task_result(page['records'], request_id)
+
     async def cancel(self, session_id):
         return await self._call('session/cancel',{'sessionId':session_id})
 
@@ -46,7 +61,7 @@ class AuthenticatedHttpTransport:
         import asyncio
         import json
         from http.client import HTTPException
-        if path not in ('/api/session/create','/api/session/prompt','/api/session/cancel','/api/session/page'):
+        if path not in ('/api/session/create','/api/session/prompt','/api/session/cancel','/api/session/page','/api/session/projections'):
             raise DshRpcError('Unsupported endpoint')
         headers = self.connection.auth_headers()
         if not headers:
@@ -68,3 +83,38 @@ class AuthenticatedHttpTransport:
             finally:
                 conn.close()
         return await asyncio.to_thread(run)
+
+
+def task_result(records, request_id):
+    """Correlate the echoed request and committed answer in a fresh session."""
+    matched = False
+    turn = None
+    answer = ''
+    for record in records:
+        event = record.get('event', {}) if isinstance(record, dict) else {}
+        if not isinstance(event, dict) or not isinstance(event.get('data'), dict):
+            continue
+        kind, data = event.get('type'), event['data']
+        if kind == 'turn/start':
+            turn = data.get('turn')
+            answer = ''
+        elif kind == 'user/message':
+            source = data.get('message', {}).get('source', {})
+            if source.get('kind') == 'user':
+                matched = source.get('rpcId') == request_id
+        elif matched and turn is not None and data.get('turn') == turn:
+            if kind == 'assistant/message' and not data.get('interrupted'):
+                parts = data.get('message', {}).get('content', [])
+                text = ''.join(
+                    part['text'] for part in parts if isinstance(part, dict)
+                    and part.get('type') == 'text' and isinstance(part.get('text'), str)
+                ).strip()
+                if text:
+                    answer = text[:4000]
+            elif kind == 'turn/end':
+                if data.get('reason', {}).get('kind') != 'completed':
+                    return {'state': 'failed'}
+                if answer:
+                    return {'state': 'completed', 'text': answer}
+                return {'state': 'no_answer'}
+    return {'state': 'pending'}
