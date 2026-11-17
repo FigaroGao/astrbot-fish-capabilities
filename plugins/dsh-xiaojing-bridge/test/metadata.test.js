@@ -63,3 +63,14 @@ test('search uses the provider directly and relays only usable source links', as
  assert.doesNotMatch(result.text,/file:/)
  assert.deepEqual(await runSearch({get:()=>undefined},'x'),{state:'search_unavailable'})
 })
+
+import { toolboxAllows } from '../index.js'
+test('native tools stay selectable and local destinations cannot be passed to web_fetch', () => {
+ for (const name of ['read','write','mcp__phone__tap','mcp__phone__type']) {
+   assert.equal(toolboxAllows({name}),true)
+ }
+ for (const url of ['http://127.0.0.1/', 'https://example.com@127.0.0.1/', 'https://example.com:444/']) {
+   assert.equal(toolboxAllows({name:'web_fetch',arguments:{url}}),false)
+ }
+ assert.equal(toolboxAllows({name:'web_fetch',arguments:{url:'https://www.iana.org/domains/reserved'}}),true)
+})

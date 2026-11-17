@@ -22,6 +22,7 @@ class ProbeState:
         self.apps_probe=None
         self.search_probe=None
         self.delegate_probe=None
+        self.toolbox_probe=None
         self.lock = threading.Lock()
         self.analysis = None
         self.analysis_supported = set()
@@ -35,7 +36,7 @@ class ProbeState:
             self.last_seen=time.time()
             with self.lock:
                 capabilities = body.get('capabilities')
-                self.analysis_supported = {name for name in ('analysis', 'apps', 'search', 'delegate') if isinstance(capabilities, list) and name in capabilities}
+                self.analysis_supported = {name for name in ('analysis', 'apps', 'search', 'delegate', 'toolbox') if isinstance(capabilities, list) and name in capabilities}
                 if self.analysis and self.analysis['job']['kind'] in self.analysis_supported and not self.analysis['claimed']:
                     self.analysis['claimed'] = True
                     return 200, {'job': self.analysis['job']}
@@ -47,7 +48,7 @@ class ProbeState:
                     if not task or not task['claimed'] or body.get('id') != task['job']['id']:
                         return 409, {}
                     if not isinstance(result, dict) or result.get('state') not in (
-                        'completed', 'failed', 'timeout', 'model_unavailable', 'session_error', 'tool_failed', 'tool_not_called', 'search_unavailable', 'search_provider_failed'
+                        'completed', 'failed', 'timeout', 'model_unavailable', 'session_error', 'tool_failed', 'tool_not_called', 'search_unavailable', 'search_provider_failed', 'preset_unavailable'
                     ):
                         return 400, {}
                     clean = {'state': result['state']}
@@ -79,6 +80,9 @@ class ProbeState:
             delegated = body.get("delegate_probe")
             if delegated in ("completed", "failed", "tool_failed", "tool_not_called", "timeout", "session_error", "model_unavailable"):
                 self.delegate_probe = delegated
+            toolbox = body.get("toolbox_probe")
+            if toolbox in ("completed", "failed", "tool_failed", "tool_not_called", "timeout", "session_error", "model_unavailable", "preset_unavailable"):
+                self.toolbox_probe = toolbox
             self.result=result
             return 200, {'accepted':True}
         return 404, {}
@@ -95,7 +99,7 @@ def make_server(state, output, port=3081):
                 status,result=state.handle(self.path,self.headers.get('Authorization',''),body)
                 if status==200:
                     temp=output.with_suffix('.tmp')
-                    temp.write_text(json.dumps({'last_seen':state.last_seen,'result':state.result,'tool_names':state.tool_names,'execution':state.execution,'session_probe':state.session_probe,'apps_probe':state.apps_probe,'search_probe':state.search_probe,'delegate_probe':state.delegate_probe}),encoding='utf-8')
+                    temp.write_text(json.dumps({'last_seen':state.last_seen,'result':state.result,'tool_names':state.tool_names,'execution':state.execution,'session_probe':state.session_probe,'apps_probe':state.apps_probe,'search_probe':state.search_probe,'delegate_probe':state.delegate_probe,'toolbox_probe':state.toolbox_probe}),encoding='utf-8')
                     temp.replace(output)
             except (ValueError,OSError):status,result=400,{}
             raw=json.dumps(result).encode()

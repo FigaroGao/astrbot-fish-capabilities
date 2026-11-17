@@ -2006,6 +2006,25 @@ class FishCapabilities(Star):
             return status
         return await self.run_tool(work)
 
+    @filter.llm_tool(name='fish_xiaojing_toolbox')
+    async def fish_xiaojing_toolbox(self, event: AstrMessageEvent, task: str):
+        """小鲸的玩具箱。主人私聊要求使用网页、文件或平板工具完成任务时，可按自然语言委托 DSH。
+        DSH 会话按实际挂载的工具选择操作并遵守原有权限。多个步骤可合在一项任务里。
+        Args:
+            task(string): 主人当前授权的精简任务。保留具体目标与边界，不添加历史聊天、记忆、凭据或无关个人信息。
+        """
+        async def work():
+            self.enabled('companionship', event, owner=True)
+            if not event.is_private_chat() or event.get_group_id():
+                raise CapabilityError('小鲸的玩具箱只在主人私聊使用。')
+            content = task.strip()
+            if not content or len(content.encode('utf-16-le')) > 2000:
+                raise CapabilityError('任务须为 1 至 1000 个字符。')
+            if not getattr(self, 'dsh_probe', None):
+                return {'state': 'offline'}
+            return await self.dsh_probe.analyze(content, kind='toolbox')
+        return await self.run_tool(work)
+
     @filter.llm_tool(name='fish_dsh_delegate')
     async def fish_dsh_delegate(self, event: AstrMessageEvent, task: str):
         """仅主人私聊。需要同时查公开网页和查看平板应用时，把相关任务一起交给 DSH，由它选用工具。
