@@ -628,7 +628,7 @@ class FishCapabilities(Star):
 
     @filter.llm_tool(name='fish_tasks')
     async def tasks_tool(self,event: AstrMessageEvent,operation: str='list',task_id: str='',name: str='',action: str='',timing: str='',text: str='',keyword: str=''):
-        '''主人私聊自然语言时间表。理解主人所说时间并调用此入口；不另建future_task来重复执行已注册任务。配置时区；创建修改前先list以复用相同任务。支持提醒、天气、掌瓦商店、天气商店组合、刷站和已有后台判断任务。只能注册所列能力，不执行shell。暂停/取消必须用确切ID，歧义时询问。
+        '''主人私聊自然语言时间表。理解主人所说时间并调用此入口；小鲸也可在主人私聊按自己的安排维护刷站与自主活动任务，给主人设的提醒按主人的约定维护；不另建future_task来重复执行已注册任务。配置时区；创建修改前先list以复用相同任务。支持提醒、天气、掌瓦商店、天气商店组合、刷站和已有后台判断任务。只能注册所列能力，不执行shell。暂停/取消必须用确切ID，歧义时询问。
 
         Args:
             operation(string): list/create/update/pause/resume/cancel。
@@ -2007,11 +2007,13 @@ class FishCapabilities(Star):
         return await self.run_tool(work)
 
     @filter.llm_tool(name='fish_xiaojing_toolbox')
-    async def fish_xiaojing_toolbox(self, event: AstrMessageEvent, task: str):
+    async def fish_xiaojing_toolbox(self, event: AstrMessageEvent, task: str, source_draft: bool=False):
         """小鲸的玩具箱。主人私聊要求使用网页、文件或平板工具完成任务时，可按自然语言委托 DSH。
+        主人要求你改进自己代码时，可编辑独立源码副本并测试，把改动和结果留给 Codex 审核。
         DSH 会话按实际挂载的工具选择操作并遵守原有权限。多个步骤可合在一项任务里。
         Args:
             task(string): 主人当前授权的精简任务。保留具体目标与边界，不添加历史聊天、记忆、凭据或无关个人信息。
+            source_draft(boolean): 修改小鲸源码副本时填 true，其他任务填 false。
         """
         async def work():
             self.enabled('companionship', event, owner=True)
@@ -2022,7 +2024,7 @@ class FishCapabilities(Star):
                 raise CapabilityError('任务须为 1 至 1000 个字符。')
             if not getattr(self, 'dsh_probe', None):
                 return {'state': 'offline'}
-            return await self.dsh_probe.analyze(content, kind='toolbox')
+            return await self.dsh_probe.analyze(content, kind='source_draft' if source_draft else 'toolbox')
         return await self.run_tool(work)
 
     @filter.llm_tool(name='fish_dsh_delegate')

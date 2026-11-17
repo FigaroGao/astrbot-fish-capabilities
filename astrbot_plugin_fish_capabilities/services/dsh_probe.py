@@ -50,7 +50,7 @@ class ProbeState:
             self.last_seen=time.time()
             with self.lock:
                 capabilities = body.get('capabilities')
-                self.analysis_supported = {name for name in ('analysis', 'apps', 'search', 'delegate', 'toolbox') if isinstance(capabilities, list) and name in capabilities}
+                self.analysis_supported = {name for name in ('analysis', 'apps', 'search', 'delegate', 'toolbox', 'source_draft') if isinstance(capabilities, list) and name in capabilities}
                 if self.analysis and self.analysis['job']['kind'] in self.analysis_supported and not self.analysis['claimed']:
                     self.analysis['claimed'] = True
                     return 200, {'job': self.analysis['job']}
