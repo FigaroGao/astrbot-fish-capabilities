@@ -1,6 +1,17 @@
 import { readFileSync } from 'node:fs'
 export const name = 'dsh-xiaojing-bridge'
 export const inject = ['tools']
+export function toolNames(tools) {
+  const definitions = tools.definitions()
+  if (!Array.isArray(definitions)) return []
+  return [...new Set(definitions.map(x => x?.name).filter(n => typeof n === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(n)))].slice(0, 256)
+}
+export async function executionProbe(tools, id) {
+  try {
+    const result = await tools.execute({callId:id,name:'working_directory',arguments:{},signal:AbortSignal.timeout(5000)})
+    return {tool:'working_directory',completed:result != null && result.isError !== true}
+  } catch { return {tool:'working_directory',completed:false} }
+}
 export function apply(ctx, config = {}) {
   const endpoint = 'http://127.0.0.1:3081'
   const key = config.pairingKey ?? readFileSync('/root/.xiaojing-bridge.key','utf8').trim()
@@ -16,12 +27,13 @@ export function apply(ctx, config = {}) {
     if (stopped || busy) return
     busy = true
     try {
-      const {job} = await post('/bridge/poll',{capabilities:['probe']})
+      const {job} = await post('/bridge/poll',{capabilities:['probe'],tool_names:toolNames(ctx.tools)})
       if (!job || stopped) return
       if (typeof job.id !== 'string' || job.id.length > 128 || completed.has(job.id)) return
       if (job.kind !== 'probe' || !Array.isArray(job.names) || job.names.length > 32 || job.names.some(x => typeof x !== 'string' || !/^[a-zA-Z0-9_.-]{1,100}$/.test(x))) return
       const result = Object.fromEntries(job.names.map(n => [n,ctx.tools.get(n)!==undefined]))
-      await post('/bridge/result',{id:job.id,result})
+      const execution = await executionProbe(ctx.tools, job.id+'-cwd')
+      await post('/bridge/result',{id:job.id,result,execution})
       completed.add(job.id)
       if (completed.size > 256) completed.delete(completed.values().next().value)
     } catch { /* Offline is expected; no secrets or repeated error logs. */ }

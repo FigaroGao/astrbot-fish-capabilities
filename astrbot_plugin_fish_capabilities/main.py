@@ -249,6 +249,14 @@ class FishCapabilities(Star):
         return False
 
     async def initialize(self):
+        self.dsh_probe = None
+        if self.config.get("enabled", False) and (self.root/"dsh-bridge/pairing.key").is_file():
+            from .services.dsh_probe import ProbeService
+            self.dsh_probe = ProbeService(self.root/"dsh-bridge")
+            try:
+                self.dsh_probe.start()
+            except (OSError, ValueError):
+                logger.warning("DSH probe unavailable; existing capabilities continue.")
         tools = TOOL_FEATURES
         for name, feature in tools.items():
             if not self.config.get('enabled',False) or not self.config.get(feature+'_enabled',False):
@@ -1317,6 +1325,8 @@ class FishCapabilities(Star):
                 pass
 
     async def terminate(self):
+        if getattr(self, "dsh_probe", None):
+            await asyncio.to_thread(self.dsh_probe.close)
         self.photo_caption.close()
         self.companion.stop()
         if self.timetable:
@@ -1980,7 +1990,7 @@ class FishCapabilities(Star):
 
     @filter.llm_tool(name='fish_dsh_go_status')
     async def fish_dsh_go_status(self, event: AstrMessageEvent):
-        """仅主人私聊。查询同一设备上 DSH Go 的本机引擎是否响应。
+        """仅主人私聊。查询 DSH Go 本机引擎、桥接心跳和只读探针结果。
         这只能验证本机端口，不能证明已登录模型、会话可用或有手机操控权限。
         """
         async def work():
@@ -1989,7 +1999,11 @@ class FishCapabilities(Star):
                 raise CapabilityError('DSH Go 状态只在主人私聊查询。')
 
             from .services.dsh_connection import DshConnection
-            return await asyncio.to_thread(DshConnection(self.root / 'dsh-cookie.json').status)
+            from .services.dsh_probe import bridge_status
+
+            status = await asyncio.to_thread(DshConnection(self.root / 'dsh-cookie.json').status)
+            status['bridge'] = await asyncio.to_thread(bridge_status, self.root / 'dsh-bridge')
+            return status
         return await self.run_tool(work)
 
     @filter.llm_tool(name='fish_routine_duration')
