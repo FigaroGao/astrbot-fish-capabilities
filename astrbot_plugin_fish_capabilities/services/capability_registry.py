@@ -2,6 +2,7 @@
 from .policy import CapabilityError,require_owner
 
 TOOL_FEATURES = {'fish_dsh_go_status': 'companionship',
+                 'fish_self_profile': 'self_regulation',
                  'fish_dsh_analyze': 'companionship',
                  'fish_dsh_web_search': 'companionship',
                  'fish_dsh_delegate': 'companionship',

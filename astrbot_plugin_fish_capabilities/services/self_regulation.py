@@ -33,6 +33,21 @@ class SelfRegulation:
                 'INSERT OR IGNORE INTO behavior_revision VALUES(1,0);'
                 'CREATE TABLE IF NOT EXISTS behavior_changes(id INTEGER PRIMARY KEY,stamp REAL,operation TEXT,k TEXT,before TEXT,after TEXT,reason TEXT);'
                 'CREATE TABLE IF NOT EXISTS behavior_reports(stamp REAL,signature TEXT);')
+    def profile(self, field=None, text=None):
+        """Preferences are separate from the base persona and tool configuration."""
+        fields = {'persona_style', 'interests', 'topics'}
+        if field is not None and (field not in fields or not isinstance(text, str) or len(text.strip()) > 280):
+            raise CapabilityError('只能调整说话性格、兴趣或话题，每项最多280字。')
+        with self.db() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS self_profile(field TEXT PRIMARY KEY, text TEXT NOT NULL)')
+            if field is not None:
+                value = redact(text.strip())
+                if value:
+                    db.execute('INSERT OR REPLACE INTO self_profile VALUES(?,?)',(field,value))
+                else:
+                    db.execute('DELETE FROM self_profile WHERE field=?',(field,))
+            return dict(db.execute('SELECT field,text FROM self_profile'))
+
     @contextmanager
     def db(self):
         db=sqlite3.connect(self.path,timeout=5)
