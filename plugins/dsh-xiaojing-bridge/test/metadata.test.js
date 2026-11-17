@@ -74,3 +74,16 @@ test('native tools stay selectable and local destinations cannot be passed to we
  }
  assert.equal(toolboxAllows({name:'web_fetch',arguments:{url:'https://www.iana.org/domains/reserved'}}),true)
 })
+
+import { summarizeToolTurn } from '../index.js'
+test('device results keep successful and uncertain actions separate', () => {
+ const tap = {name:'mcp__phone__tap_xy',state:'succeeded'}
+ const type = {name:'mcp__phone__type',state:'unconfirmed'}
+ const calls = new Map([['tap-id',tap],['type-id',type]])
+ const required = [['mcp__phone__tap','mcp__phone__tap_xy'],'mcp__phone__type']
+ assert.equal(summarizeToolTurn(calls,required,'DONE','completed').state,'partial')
+ type.state = 'succeeded'
+ assert.equal(summarizeToolTurn(calls,required,'DONE','completed').state,'completed')
+ assert.equal(summarizeToolTurn(calls,required,'','timeout').state,'partial')
+ assert.equal(summarizeToolTurn(new Map([['x',{...type,state:'failed'}]]),required,'DONE','completed').state,'tool_unconfirmed')
+})

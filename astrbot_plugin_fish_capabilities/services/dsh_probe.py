@@ -9,6 +9,19 @@ import re
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+def tool_receipts(items):
+    if not isinstance(items, list):
+        return []
+    return [
+        {'name': item['name'], 'state': item['state']}
+        for item in items[:20]
+        if isinstance(item, dict)
+        and isinstance(item.get('name'), str)
+        and re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', item['name'])
+        and item.get('state') in ('succeeded', 'failed', 'unconfirmed')
+    ]
+
+
 class ProbeState:
     def __init__(self, key, names):
         if len(key) < 32: raise ValueError('pairing key too short')
@@ -23,6 +36,7 @@ class ProbeState:
         self.search_probe=None
         self.delegate_probe=None
         self.toolbox_probe=None
+        self.toolbox_probe_tools=[]
         self.lock = threading.Lock()
         self.analysis = None
         self.analysis_supported = set()
@@ -48,7 +62,7 @@ class ProbeState:
                     if not task or not task['claimed'] or body.get('id') != task['job']['id']:
                         return 409, {}
                     if not isinstance(result, dict) or result.get('state') not in (
-                        'completed', 'failed', 'timeout', 'model_unavailable', 'session_error', 'tool_failed', 'tool_not_called', 'search_unavailable', 'search_provider_failed', 'preset_unavailable'
+                        'completed', 'failed', 'timeout', 'model_unavailable', 'session_error', 'tool_failed', 'tool_not_called', 'partial', 'tool_unconfirmed', 'search_unavailable', 'search_provider_failed', 'preset_unavailable'
                     ):
                         return 400, {}
                     clean = {'state': result['state']}
@@ -56,6 +70,10 @@ class ProbeState:
                         if not isinstance(result.get('text'), str) or not 1 <= len(result['text']) <= 3000:
                             return 400, {}
                         clean['text'] = result['text']
+                    if 'tools' in result:
+                        clean['tools'] = tool_receipts(result['tools'])
+                    if clean['state'] in ('partial', 'tool_unconfirmed'):
+                        clean['retry'] = 'check_current_state_first'
                     if task['result'] is None:
                         task['result'] = clean
                     return 200, {'accepted': True}
@@ -81,8 +99,9 @@ class ProbeState:
             if delegated in ("completed", "failed", "tool_failed", "tool_not_called", "timeout", "session_error", "model_unavailable"):
                 self.delegate_probe = delegated
             toolbox = body.get("toolbox_probe")
-            if toolbox in ("completed", "failed", "tool_failed", "tool_not_called", "timeout", "session_error", "model_unavailable", "preset_unavailable"):
+            if toolbox in ("completed", "failed", "tool_failed", "tool_not_called", "timeout", "session_error", "model_unavailable", "preset_unavailable", "partial", "tool_unconfirmed"):
                 self.toolbox_probe = toolbox
+                self.toolbox_probe_tools = tool_receipts(body.get("toolbox_probe_tools"))
             self.result=result
             return 200, {'accepted':True}
         return 404, {}
@@ -99,7 +118,7 @@ def make_server(state, output, port=3081):
                 status,result=state.handle(self.path,self.headers.get('Authorization',''),body)
                 if status==200:
                     temp=output.with_suffix('.tmp')
-                    temp.write_text(json.dumps({'last_seen':state.last_seen,'result':state.result,'tool_names':state.tool_names,'execution':state.execution,'session_probe':state.session_probe,'apps_probe':state.apps_probe,'search_probe':state.search_probe,'delegate_probe':state.delegate_probe,'toolbox_probe':state.toolbox_probe}),encoding='utf-8')
+                    temp.write_text(json.dumps({'last_seen':state.last_seen,'result':state.result,'tool_names':state.tool_names,'execution':state.execution,'session_probe':state.session_probe,'apps_probe':state.apps_probe,'search_probe':state.search_probe,'delegate_probe':state.delegate_probe,'toolbox_probe':state.toolbox_probe,'toolbox_probe_tools':state.toolbox_probe_tools}),encoding='utf-8')
                     temp.replace(output)
             except (ValueError,OSError):status,result=400,{}
             raw=json.dumps(result).encode()

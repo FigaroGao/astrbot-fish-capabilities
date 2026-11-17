@@ -30,6 +30,17 @@ export async function executionProbe(tools, id) {
     return {tool,completed:false,reason:failureReason(error)}
   }
 }
+export function summarizeToolTurn(calls, required, answer, reason) {
+  const successful = new Set([...calls.values()].filter(call => call.state === 'succeeded').map(call => call.name))
+  const requirementsMet = required.every(group =>
+    (Array.isArray(group) ? group : [group]).some(name => successful.has(name)))
+  const tools = [...calls.values()].slice(0, 20)
+  if (successful.size && requirementsMet && answer && reason === 'completed') {
+    return {state:'completed', text:answer.slice(0, 3000), tools}
+  }
+  if (successful.size) return {state:'partial', tools}
+  return {state:calls.size ? 'tool_unconfirmed' : 'tool_not_called', tools}
+}
 export async function runAnalysis(ctx, cwd, task, timeout = 25000, allowedTool = null, onSession = undefined, requiredTools = [], toolbox = false) {
   const allowed = new Set(Array.isArray(allowedTool) ? allowedTool : allowedTool ? [allowedTool] : [])
   let handle, off, timer, removeGuard
@@ -54,17 +65,19 @@ export async function runAnalysis(ctx, cwd, task, timeout = 25000, allowedTool =
     if (typeof removeGuard !== 'function') throw new Error('Tool guard unavailable')
     let answer = ''
     const toolCalls = new Map()
-    const succeeded = new Set()
     return await new Promise((resolve, reject) => {
       off = ctx.on('session/event', (session, event) => {
         if (session?.id !== agent.session.id) return
         if (event.type === 'tool/call' && (toolbox || allowed.has(event.data?.name))) {
-          toolCalls.set(event.data.callId, event.data.name)
+          const {callId, name} = event.data ?? {}
+          if (typeof callId === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(name)) {
+            toolCalls.set(callId, {name, state:'unconfirmed'})
+          }
         }
         if ((toolbox || allowed.size) && event.type === 'tool/result') {
           const message = event.data?.message
-          if (message?.toolCallId && toolCalls.has(message.toolCallId)
-              && !message.isError && !event.data?.error) succeeded.add(toolCalls.get(message.toolCallId))
+          const receipt = toolCalls.get(message?.toolCallId)
+          if (receipt) receipt.state = message.isError || event.data?.error ? 'failed' : 'succeeded'
         }
         if (event.type === 'assistant/message') {
           answer = event.data?.message?.content?.filter(p => p.type === 'text')
@@ -72,9 +85,7 @@ export async function runAnalysis(ctx, cwd, task, timeout = 25000, allowedTool =
         }
         if (event.type === 'turn/end') {
           if (toolbox || allowed.size) {
-            resolve(succeeded.size && requiredTools.every(tool => succeeded.has(tool)) && answer && event.data?.reason?.kind === 'completed'
-              ? {state:'completed', text:answer.slice(0, 3000)}
-              : {state:toolCalls.size ? 'tool_failed' : 'tool_not_called'})
+            resolve(summarizeToolTurn(toolCalls, requiredTools, answer, event.data?.reason?.kind))
             return
           }
           resolve(event.data?.reason?.kind === 'completed' && answer
@@ -82,7 +93,9 @@ export async function runAnalysis(ctx, cwd, task, timeout = 25000, allowedTool =
         }
       })
       timer = setTimeout(() => {
-        resolve({state:'timeout'})
+        resolve(toolCalls.size
+          ? summarizeToolTurn(toolCalls, requiredTools, '', 'timeout')
+          : {state:'timeout'})
         try { agent.cancel({kind:'user'}) } catch {}
       }, timeout)
       Promise.resolve(agent.followup({
@@ -252,7 +265,7 @@ export function apply(ctx, config = {}) {
           'Use xiaojing_public_search to look up IANA reserved example domains, and mcp__phone__apps to check for a browser. Report both.',
           delegatedTools).catch(() => ({state:'session_error'}))).state
       } catch {}
-      let toolbox_probe
+      let toolbox_probe, toolbox_probe_tools
       try {
         const marker = '/root/.xiaojing-toolbox-probe'
         const fixture = readFileSync(marker, 'utf8').trim()
@@ -260,13 +273,17 @@ export function apply(ctx, config = {}) {
         const cases = {
           files: ['Use write to create probe.txt containing xiaojing, then read it with read. Report the content.', ['write', 'read']],
           web: ['Use web_fetch to read https://www.iana.org/domains/reserved. Then say why the domains are reserved based on the page.', ['web_fetch']],
-          input: ['The foreground app must be Android Settings. Observe it. If it is not Settings, stop. Tap only the Settings search box, type xj-test-713 into it, do not submit or open any result, and reply only DONE. Use mcp__phone__tap (not tap_xy) and mcp__phone__type. Follow all device approval requests.', ['mcp__phone__tap', 'mcp__phone__type']],
+          input: ['The foreground app must be Android Settings. Observe it. If it is not Settings, stop. Tap only the Settings search box, type xj-test-713 into it, do not submit or open any result, and reply only DONE. Use mcp__phone__tap (not tap_xy) and mcp__phone__type. Follow all device approval requests.', [['mcp__phone__tap', 'mcp__phone__tap_xy'], 'mcp__phone__type']],
           apps: ['Call mcp__phone__apps once to list apps. Reply only DONE after the tool succeeds.', ['mcp__phone__apps']],
         }
         const selected = Object.hasOwn(cases, fixture || 'files') ? cases[fixture || 'files'] : null
-        if (selected) toolbox_probe = (await runToolbox(ctx, ...selected)).state
+        if (selected) {
+          const receipt = await runToolbox(ctx, ...selected)
+          toolbox_probe = receipt.state
+          toolbox_probe_tools = receipt.tools
+        }
       } catch {}
-      await post('/bridge/result',{id:job.id,result,execution,session_probe,apps_probe,search_probe,delegate_probe,toolbox_probe})
+      await post('/bridge/result',{id:job.id,result,execution,session_probe,apps_probe,search_probe,delegate_probe,toolbox_probe,toolbox_probe_tools})
       completed.add(job.id)
       if (completed.size > 256) completed.delete(completed.values().next().value)
     } catch { /* Offline is expected; no secrets or repeated error logs. */ }
