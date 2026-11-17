@@ -254,10 +254,17 @@ export function apply(ctx, config = {}) {
       } catch {}
       let toolbox_probe
       try {
-        unlinkSync('/root/.xiaojing-toolbox-probe')
-        toolbox_probe = (await runToolbox(ctx,
-          'Use the write tool to create probe.txt containing xiaojing, then read it with the read tool. Report the content.',
-          ['write','read'])).state
+        const marker = '/root/.xiaojing-toolbox-probe'
+        const fixture = readFileSync(marker, 'utf8').trim()
+        unlinkSync(marker)
+        const cases = {
+          files: ['Use write to create probe.txt containing xiaojing, then read it with read. Report the content.', ['write', 'read']],
+          web: ['Use web_fetch to read https://www.iana.org/domains/reserved. Then say why the domains are reserved based on the page.', ['web_fetch']],
+          input: ['The foreground app must be Android Settings. Observe it. If it is not Settings, stop. Tap only the Settings search box, type xj-test-713 into it, do not submit or open any result, and reply only DONE. Use mcp__phone__tap (not tap_xy) and mcp__phone__type. Follow all device approval requests.', ['mcp__phone__tap', 'mcp__phone__type']],
+          apps: ['Call mcp__phone__apps once to list apps. Reply only DONE after the tool succeeds.', ['mcp__phone__apps']],
+        }
+        const selected = Object.hasOwn(cases, fixture || 'files') ? cases[fixture || 'files'] : null
+        if (selected) toolbox_probe = (await runToolbox(ctx, ...selected)).state
       } catch {}
       await post('/bridge/result',{id:job.id,result,execution,session_probe,apps_probe,search_probe,delegate_probe,toolbox_probe})
       completed.add(job.id)
