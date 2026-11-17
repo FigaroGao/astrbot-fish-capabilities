@@ -44,3 +44,22 @@ test('isolated session applies preset before submission and waits for committed 
  assert.equal(listener,null)
  assert.equal(guard,null)
 })
+
+import { runSearch } from '../index.js'
+test('search uses the provider directly and relays only usable source links', async () => {
+ const ctx = {get: name => {
+   assert.equal(name, 'web')
+   return {search: async request => {
+     assert.deepEqual(request, {query:'reserved domains',maxResults:5})
+     return {sources:[
+       {url:'https://www.iana.org/domains/reserved',title:'IANA'},
+       {url:'file:///private',title:'unusable'},
+     ]}
+   }}
+ }}
+ const result = await runSearch(ctx,'reserved domains')
+ assert.equal(result.state,'completed')
+ assert.match(result.text,/https:\/\/www\.iana\.org/)
+ assert.doesNotMatch(result.text,/file:/)
+ assert.deepEqual(await runSearch({get:()=>undefined},'x'),{state:'search_unavailable'})
+})

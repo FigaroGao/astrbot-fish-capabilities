@@ -46,7 +46,7 @@ class ProbeState:
                     if not task or not task['claimed'] or body.get('id') != task['job']['id']:
                         return 409, {}
                     if not isinstance(result, dict) or result.get('state') not in (
-                        'completed', 'failed', 'timeout', 'model_unavailable', 'session_error', 'tool_failed', 'tool_not_called'
+                        'completed', 'failed', 'timeout', 'model_unavailable', 'session_error', 'tool_failed', 'tool_not_called', 'search_unavailable', 'search_provider_failed'
                     ):
                         return 400, {}
                     clean = {'state': result['state']}
@@ -73,7 +73,7 @@ class ProbeState:
             if apps in ("tool_passed", "tool_failed", "tool_not_called", "timeout", "session_error", "model_unavailable"):
                 self.apps_probe = apps
             search = body.get("search_probe")
-            if search in ("completed", "tool_failed", "tool_not_called", "timeout", "session_error", "model_unavailable"):
+            if search in ("completed", "tool_failed", "tool_not_called", "timeout", "session_error", "model_unavailable", "search_unavailable", "search_provider_failed"):
                 self.search_probe = search
             self.result=result
             return 200, {'accepted':True}
