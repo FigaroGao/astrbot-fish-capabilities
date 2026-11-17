@@ -3,6 +3,7 @@ from .policy import CapabilityError,require_owner
 
 TOOL_FEATURES = {'fish_dsh_go_status': 'companionship',
                  'fish_dsh_analyze': 'companionship',
+                 'fish_dsh_tablet_apps': 'companionship',
 'fish_bili_activity': 'bili_activity',
  'fish_bili_browse': 'bili',
  'fish_bili_comment': 'bili_comment',

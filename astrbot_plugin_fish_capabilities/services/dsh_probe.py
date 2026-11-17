@@ -19,9 +19,10 @@ class ProbeState:
         self.tool_names=[]
         self.execution=None
         self.session_probe=None
+        self.apps_probe=None
         self.lock = threading.Lock()
         self.analysis = None
-        self.analysis_supported = False
+        self.analysis_supported = set()
     def handle(self,path,authorization,body):
         if not hmac.compare_digest(authorization, 'Bearer '+self.key): return 401, {}
         if not isinstance(body,dict): return 400, {}
@@ -32,8 +33,8 @@ class ProbeState:
             self.last_seen=time.time()
             with self.lock:
                 capabilities = body.get('capabilities')
-                self.analysis_supported = isinstance(capabilities, list) and 'analysis' in capabilities
-                if self.analysis_supported and self.analysis and not self.analysis['claimed']:
+                self.analysis_supported = {name for name in ('analysis', 'apps') if isinstance(capabilities, list) and name in capabilities}
+                if self.analysis and self.analysis['job']['kind'] in self.analysis_supported and not self.analysis['claimed']:
                     self.analysis['claimed'] = True
                     return 200, {'job': self.analysis['job']}
             return 200, {'job':None if self.result is not None else self.job}
@@ -44,7 +45,7 @@ class ProbeState:
                     if not task or not task['claimed'] or body.get('id') != task['job']['id']:
                         return 409, {}
                     if not isinstance(result, dict) or result.get('state') not in (
-                        'completed', 'failed', 'timeout', 'model_unavailable', 'session_error'
+                        'completed', 'failed', 'timeout', 'model_unavailable', 'session_error', 'tool_failed', 'tool_not_called'
                     ):
                         return 400, {}
                     clean = {'state': result['state']}
@@ -67,6 +68,9 @@ class ProbeState:
             probe = body.get("session_probe")
             if probe in ("passed", "model_unavailable", "unexpected_result", "timeout", "session_error"):
                 self.session_probe = probe
+            apps = body.get("apps_probe")
+            if apps in ("tool_passed", "tool_failed", "tool_not_called", "timeout", "session_error", "model_unavailable"):
+                self.apps_probe = apps
             self.result=result
             return 200, {'accepted':True}
         return 404, {}
@@ -83,7 +87,7 @@ def make_server(state, output, port=3081):
                 status,result=state.handle(self.path,self.headers.get('Authorization',''),body)
                 if status==200:
                     temp=output.with_suffix('.tmp')
-                    temp.write_text(json.dumps({'last_seen':state.last_seen,'result':state.result,'tool_names':state.tool_names,'execution':state.execution,'session_probe':state.session_probe}),encoding='utf-8')
+                    temp.write_text(json.dumps({'last_seen':state.last_seen,'result':state.result,'tool_names':state.tool_names,'execution':state.execution,'session_probe':state.session_probe,'apps_probe':state.apps_probe}),encoding='utf-8')
                     temp.replace(output)
             except (ValueError,OSError):status,result=400,{}
             raw=json.dumps(result).encode()
@@ -105,16 +109,16 @@ class ProbeService:
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True,name='xiaojing-dsh-probe')
         self.thread.start()
         return True
-    async def analyze(self, text, timeout=42):
+    async def analyze(self, text, timeout=42, *, kind='analysis'):
         if not self.server:
             return {'state': 'offline'}
         state = self.state
         with state.lock:
-            if not state.analysis_supported or time.time() - state.last_seen > 35:
+            if kind not in state.analysis_supported or time.time() - state.last_seen > 35:
                 return {'state': 'offline'}
             if state.analysis is not None:
                 return {'state': 'busy'}
-            task = {'job': {'id': uuid.uuid4().hex, 'kind': 'analysis', 'text': text},
+            task = {'job': {'id': uuid.uuid4().hex, 'kind': kind, 'text': text},
                     'claimed': False, 'result': None}
             state.analysis = task
         try:

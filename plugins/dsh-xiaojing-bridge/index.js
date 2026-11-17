@@ -30,7 +30,7 @@ export async function executionProbe(tools, id) {
     return {tool,completed:false,reason:failureReason(error)}
   }
 }
-export async function runAnalysis(ctx, cwd, task, timeout = 25000) {
+export async function runAnalysis(ctx, cwd, task, timeout = 25000, allowedTool = null) {
   let handle, off, timer, removeGuard
   try {
     const selection = ctx.agentDefaultModel.currentSelection()
@@ -42,18 +42,34 @@ export async function runAnalysis(ctx, cwd, task, timeout = 25000) {
     })
     const agent = handle.agent
     await ctx.permissionPresets.set(agent.session, 'read-only')
-    removeGuard = ctx.tools.guard(exec => exec.agent?.session?.id === agent.session.id
-      ? 'Tool execution disabled for text analysis' : undefined)
+    removeGuard = ctx.tools.guard(exec => exec.agent?.session?.id === agent.session.id && exec.name !== allowedTool
+      ? 'This tool is unavailable in this session' : undefined)
     if (typeof removeGuard !== 'function') throw new Error('Tool guard unavailable')
     let answer = ''
+    const toolCalls = new Set()
+    let toolSucceeded = false
     return await new Promise((resolve, reject) => {
       off = ctx.on('session/event', (session, event) => {
         if (session?.id !== agent.session.id) return
+        if (allowedTool && event.type === 'tool/call' && event.data?.name === allowedTool) {
+          toolCalls.add(event.data.callId)
+        }
+        if (allowedTool && event.type === 'tool/result') {
+          const message = event.data?.message
+          if (message?.toolCallId && toolCalls.has(message.toolCallId)
+              && !message.isError && !event.data?.error) toolSucceeded = true
+        }
         if (event.type === 'assistant/message') {
           answer = event.data?.message?.content?.filter(p => p.type === 'text')
             .map(p => p.text).join('').trim() || answer
         }
         if (event.type === 'turn/end') {
+          if (allowedTool) {
+            resolve(toolSucceeded && answer && event.data?.reason?.kind === 'completed'
+              ? {state:'completed', text:answer.slice(0, 3000)}
+              : {state:toolCalls.size ? 'tool_failed' : 'tool_not_called'})
+            return
+          }
           resolve(event.data?.reason?.kind === 'completed' && answer
             ? {state:'completed', text:answer.slice(0, 3000)} : {state:'failed'})
         }
@@ -95,9 +111,16 @@ export function apply(ctx, config = {}) {
     if (stopped || busy) return
     busy = true
     try {
-      const {job} = await post('/bridge/poll',{capabilities:['probe','analysis'],tool_names:toolNames(ctx.tools)})
+      const {job} = await post('/bridge/poll',{capabilities:['probe','analysis','apps'],tool_names:toolNames(ctx.tools)})
       if (!job || stopped) return
       if (typeof job.id !== 'string' || job.id.length > 128 || completed.has(job.id)) return
+      if (job.kind === 'apps') {
+        const analysis = await runAnalysis(ctx, mkdtempSync('/tmp/xiaojing-dsh-'),
+          'Call mcp__phone__apps to list available applications. Summarize only actual results in Chinese.',
+          25000, 'mcp__phone__apps')
+        await post('/bridge/result',{id:job.id,analysis})
+        return
+      }
       if (job.kind === 'analysis') {
         if (typeof job.text !== 'string' || job.text.length > 2000) return
         const analysis = await runAnalysis(ctx, mkdtempSync('/tmp/xiaojing-dsh-'),
@@ -115,7 +138,15 @@ export function apply(ctx, config = {}) {
         armed = true
       } catch {}
       if (armed) session_probe = await sessionProbe(ctx, mkdtempSync('/tmp/xiaojing-dsh-'))
-      await post('/bridge/result',{id:job.id,result,execution,session_probe})
+      let apps_probe
+      try {
+        unlinkSync('/root/.xiaojing-apps-probe')
+        const answer = await runAnalysis(ctx, mkdtempSync('/tmp/xiaojing-dsh-'),
+          'Call mcp__phone__apps once to list available apps. Then reply only DONE. Do not call any other tool.',
+          25000, 'mcp__phone__apps')
+        apps_probe = answer.state === 'completed' ? 'tool_passed' : answer.state
+      } catch {}
+      await post('/bridge/result',{id:job.id,result,execution,session_probe,apps_probe})
       completed.add(job.id)
       if (completed.size > 256) completed.delete(completed.values().next().value)
     } catch { /* Offline is expected; no secrets or repeated error logs. */ }

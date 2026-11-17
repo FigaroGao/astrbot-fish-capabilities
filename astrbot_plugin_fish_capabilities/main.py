@@ -2006,6 +2006,18 @@ class FishCapabilities(Star):
             return status
         return await self.run_tool(work)
 
+    @filter.llm_tool(name='fish_dsh_tablet_apps')
+    async def fish_dsh_tablet_apps(self, event: AstrMessageEvent):
+        """主人在私聊明确问平板上有哪些应用时，通过 DSH 读取应用列表。"""
+        async def work():
+            self.enabled('companionship', event, owner=True)
+            if not event.is_private_chat() or event.get_group_id():
+                raise CapabilityError('平板应用列表只在主人私聊使用。')
+            if not getattr(self, 'dsh_probe', None):
+                return {'state': 'offline'}
+            return await self.dsh_probe.analyze('', kind='apps')
+        return await self.run_tool(work)
+
     @filter.llm_tool(name='fish_dsh_analyze')
     async def fish_dsh_analyze(self, event: AstrMessageEvent):
         """主人私聊明确说“用DSH分析”或“让DSH分析”时，把本条消息交给 DSH 做纯文本分析。"""
