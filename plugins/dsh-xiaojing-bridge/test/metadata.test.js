@@ -15,3 +15,28 @@ test('execution probe fixed tool and no private contents returned', async () => 
  assert.equal((await executionProbe({execute:async()=>({results:[]})},'x')).completed,false)
  assert.equal((await executionProbe({execute:async()=>({results:[{callId:'x',result:{isError:true}}]})},'x')).completed,false)
 })
+
+import { sessionProbe } from '../index.js'
+test('isolated session applies preset before submission and waits for committed turn', async () => {
+ const session = {id:'current'}
+ let listener, configured = false, released = false
+ const agent = {
+   session,
+   followup(message) {
+     assert.equal(configured,true)
+     assert.match(message.content[0].text,/19 \+ 23/)
+     listener({id:'unrelated'},{type:'turn/end',data:{reason:{kind:'aborted'}}})
+     listener(session,{type:'assistant/message',data:{message:{content:[{type:'text',text:'42'}]}}})
+     listener(session,{type:'turn/end',data:{reason:{kind:'completed'}}})
+   },
+ }
+ const ctx = {
+   agentDefaultModel:{currentSelection:()=>({provider:'local',model:'test'})},
+   agents:{create:async()=>({agent,dispose:()=>{released=true}})},
+   permissionPresets:{set:(target,name)=>{assert.equal(target,session);assert.equal(name,'read-only');configured=true}},
+   on:(_event,fn)=>{listener=fn;return ()=>{listener=null}},
+ }
+ assert.equal(await sessionProbe(ctx,'/tmp/test',100),'passed')
+ assert.equal(released,true)
+ assert.equal(listener,null)
+})

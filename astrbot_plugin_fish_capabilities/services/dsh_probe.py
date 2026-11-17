@@ -15,6 +15,7 @@ class ProbeState:
         self.last_seen=0
         self.tool_names=[]
         self.execution=None
+        self.session_probe=None
     def handle(self,path,authorization,body):
         if not hmac.compare_digest(authorization, 'Bearer '+self.key): return 401, {}
         if not isinstance(body,dict): return 400, {}
@@ -34,6 +35,9 @@ class ProbeState:
                 reason = execution.get("reason")
                 if reason in ("context", "permission", "timeout", "unavailable", "execution_error"):
                     self.execution["reason"] = reason
+            probe = body.get("session_probe")
+            if probe in ("passed", "model_unavailable", "unexpected_result", "timeout", "session_error"):
+                self.session_probe = probe
             self.result=result
             return 200, {'accepted':True}
         return 404, {}
@@ -50,7 +54,7 @@ def make_server(state, output, port=3081):
                 status,result=state.handle(self.path,self.headers.get('Authorization',''),body)
                 if status==200:
                     temp=output.with_suffix('.tmp')
-                    temp.write_text(json.dumps({'last_seen':state.last_seen,'result':state.result,'tool_names':state.tool_names,'execution':state.execution}),encoding='utf-8')
+                    temp.write_text(json.dumps({'last_seen':state.last_seen,'result':state.result,'tool_names':state.tool_names,'execution':state.execution,'session_probe':state.session_probe}),encoding='utf-8')
                     temp.replace(output)
             except (ValueError,OSError):status,result=400,{}
             raw=json.dumps(result).encode()

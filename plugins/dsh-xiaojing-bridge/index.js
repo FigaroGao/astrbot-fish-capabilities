@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, unlinkSync, mkdtempSync } from 'node:fs'
 export const name = 'dsh-xiaojing-bridge'
-export const inject = ['tools']
+export const inject = ['tools', 'agents', 'permissionPresets', 'agentDefaultModel']
 export function toolNames(tools) {
   const definitions = tools.definitions()
   if (!Array.isArray(definitions)) return []
@@ -29,6 +30,47 @@ export async function executionProbe(tools, id) {
     return {tool,completed:false,reason:failureReason(error)}
   }
 }
+export async function sessionProbe(ctx, cwd, timeout = 25000) {
+  let handle, off, timer
+  try {
+    const selection = ctx.agentDefaultModel.currentSelection()
+    if (!selection?.provider || !selection?.model) return 'model_unavailable'
+    handle = await ctx.agents.create({
+      sessionId: randomUUID(),
+      meta: {cwd},
+      agentOptions: {provider:selection.provider, model:selection.model},
+    })
+    const agent = handle.agent
+    await ctx.permissionPresets.set(agent.session, 'read-only')
+    let answer = ''
+    return await new Promise((resolve, reject) => {
+      off = ctx.on('session/event', (session, event) => {
+        if (session?.id !== agent.session.id) return
+        if (event.type === 'assistant/message') {
+          answer = event.data?.message?.content?.filter(p => p.type === 'text')
+            .map(p => p.text).join('').trim() || answer
+        }
+        if (event.type === 'turn/end') {
+          resolve(event.data?.reason?.kind === 'completed' && answer === '42' ? 'passed' : 'unexpected_result')
+        }
+      })
+      timer = setTimeout(() => {
+        resolve('timeout')
+        try { agent.cancel({kind:'user'}) } catch {}
+      }, timeout)
+      Promise.resolve(agent.followup({
+        id:randomUUID(), role:'user', source:{kind:'user'},
+        content:[{type:'text',text:'What is 19 + 23? Reply with only the number. Do not use tools.'}],
+      })).catch(reject)
+    })
+  } catch {
+    return 'session_error'
+  } finally {
+    clearTimeout(timer)
+    off?.()
+    try { await handle?.dispose() } catch {}
+  }
+}
 export function apply(ctx, config = {}) {
   const endpoint = 'http://127.0.0.1:3081'
   const key = config.pairingKey ?? readFileSync('/root/.xiaojing-bridge.key','utf8').trim()
@@ -50,7 +92,14 @@ export function apply(ctx, config = {}) {
       if (job.kind !== 'probe' || !Array.isArray(job.names) || job.names.length > 32 || job.names.some(x => typeof x !== 'string' || !/^[a-zA-Z0-9_.-]{1,100}$/.test(x))) return
       const result = Object.fromEntries(job.names.map(n => [n,ctx.tools.get(n)!==undefined]))
       const execution = await executionProbe(ctx.tools, job.id+'-cwd')
-      await post('/bridge/result',{id:job.id,result,execution})
+      let session_probe
+      let armed = false
+      try {
+        unlinkSync('/root/.xiaojing-session-probe')
+        armed = true
+      } catch {}
+      if (armed) session_probe = await sessionProbe(ctx, mkdtempSync('/tmp/xiaojing-dsh-'))
+      await post('/bridge/result',{id:job.id,result,execution,session_probe})
       completed.add(job.id)
       if (completed.size > 256) completed.delete(completed.values().next().value)
     } catch { /* Offline is expected; no secrets or repeated error logs. */ }
