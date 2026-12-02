@@ -20,6 +20,28 @@ def test_background_tasks_do_not_hide_video_activity(tmp_path):
     assert [x['kind'] for x in t.search('',6)['events']]==['bili_read']
     assert len(t.search('定时任务',6)['events'])==6
 
+def test_private_implicit_subject_guidance_distinguishes_two_spoiler_contexts():
+    event=types.SimpleNamespace(get_sender_id=lambda:'owner',get_self_id=lambda:'bot',
+                                get_messages=lambda:[],is_private_chat=lambda:True)
+    text=reference(event,['owner'],'我刚看到第十二话')
+    assert '他自己先不说后续' in text and '提醒你别说后续' in text
+    assert '推断出的主语不构成新的授权' in text
+    event.is_private_chat=lambda:False
+    assert '他自己先不说后续' not in reference(event,['owner'])
+
+def test_recent_proactive_message_is_attributed_to_bot_for_short_reply(tmp_path):
+    now=[1000.]
+    t=ActivityTimeline(tmp_path/'t.db',lambda:now[0])
+    t.add('qq_private_sent','out','我读完第十二话了',state='handed_to_transport')
+    now[0]+=15
+    t.add('qq_private_received','current','哇哦，都看到第12话了')
+    e=types.SimpleNamespace(get_sender_id=lambda:'owner',get_self_id=lambda:'bot',get_messages=lambda:[],is_private_chat=lambda:True)
+    data=json.loads(reference(e,['owner'],t.recent_proactive('current')).split('\n')[1])
+    assert data['preceding_private_message']=={'speaker_role':'assistant','text':'我读完第十二话了'}
+    assert not t.recent_proactive('another')
+    now[0]+=900
+    assert not t.recent_proactive('current')
+
 def test_private_ping_does_not_silence_group_but_owner_and_mute_do(tmp_path):
     now=[1000.];b=Brain(tmp_path/'b.db',lambda:now[0])
     lease=b.claim('qq','hello');b.finish(lease,True)

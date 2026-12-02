@@ -64,9 +64,10 @@ class PublicReview:
         return hashlib.sha256(json.dumps([str(self.config.get('bili_account_id','')),kind,payload,text],sort_keys=True,ensure_ascii=False).encode()).hexdigest()[:20]
 
     async def gate(self,kind,payload,text,public):
+        autonomous=self.autonomous(kind) or (kind=='dynamic' and payload.get('source')=='autonomous')
         reason=hard_block(text)
         if reason:
-            if self.autonomous(kind):raise CapabilityError('未发布：'+reason+'；自主跳过，不需要主人确认，不要在QQ询问。')
+            if autonomous:raise CapabilityError('未发布：'+reason+'；自主跳过，不需要主人确认，不要在QQ询问。')
             await self.pending(kind,payload,'','我发现草稿可能含敏感内容或任务答案，已经先停住了，要不要换一句普通回应？',{})
             await self.notices()
             raise CapabilityError('未发布：'+reason)
@@ -76,12 +77,12 @@ class PublicReview:
             if row and row[0]=='approved':
                 db.execute("UPDATE bili_public_review SET state='used' WHERE id=?",(key,));return
             if row and row[0] in ('pending','ignored','used'):
-                raise CapabilityError('历史草稿已保留或处理，不补发、不需要主人确认。' if self.autonomous(kind) else '这条草稿已待确认、忽略或使用，不重复提交。')
+                raise CapabilityError('历史草稿已保留或处理，不补发、不需要主人确认。' if autonomous else '这条草稿已待确认、忽略或使用，不重复提交。')
         try:
             result=await self.generate({'kind':kind,'draft':text,'public_material':public,'private_reference':self.context()})
         except Exception:result={'decision':'ask_owner','reason':'审核暂时没有完成'}
         if isinstance(result,dict) and result.get('decision')=='allow':return
-        if self.autonomous(kind):
+        if autonomous:
             raise CapabilityError('独立审核未通过或暂不可用，已自主跳过；不需要主人确认，不要在QQ询问。')
         reasons={'privacy':'这句话好像会把我们私聊的事带到公开场合，我不确定你愿不愿意', 'task':'对方像是在让我处理任务，我想问问你要不要就不接这个话题', 'uncertain':'这句我没完全拿准，想先听听你的意见'}
         reason=scrub(str(result.get('owner_question') or reasons.get(result.get('reason_code'),'我拿不准这样说是否合适')) if isinstance(result,dict) else '审核结果不完整')[:180]

@@ -23,6 +23,26 @@ class Event:
     def get_result(self): return self.result
 
 
+@pytest.mark.asyncio
+async def test_owner_novel_read_can_run_during_the_chat_that_requested_it(plugin,monkeypatch):
+    from unittest.mock import AsyncMock
+    from astrbot_plugin_fish_capabilities.services.brain import AttentionDeferred
+    from astrbot_plugin_fish_capabilities.services.novels import NovelShelf
+    plugin.config['novels_enabled']=True
+    shelf=NovelShelf(plugin.root/'novel-test',plugin.config,plugin.novel_reading)
+    (shelf.books/'test.txt').write_text('一段试验正文。',encoding='utf-8')
+    plugin.novels=shelf
+    monkeypatch.setattr(plugin,'bounded_generate',AsyncMock(return_value=types.SimpleNamespace(
+        completion_text='{"plot":"章节简记","keep_reading":true}')))
+    key=shelf.status()[0]['id']
+    plugin.brain.observe('qq_owner_chat','request')
+    with pytest.raises(AttentionDeferred):
+        await shelf.read(key)
+    assert shelf.status()[0]['finished_chapters']==0
+    result=json.loads(await plugin.fish_novels(Event(),action='read',book=key))
+    assert result['chapter_complete'] and shelf.status()[0]['finished_chapters']==1
+
+
 @pytest.fixture
 def plugin(tmp_path,monkeypatch):
     root=tmp_path/'data/plugin_data/astrbot_plugin_fish_capabilities'
@@ -259,3 +279,21 @@ async def test_long_ordinary_reply_split_and_non_owner_private_untouched(plugin,
     assert len(event.result.chain)>1 and ''.join(c.text for c in event.result.chain)==text
     other=Event(sender='other');other.result.chain=[Plain(text)];other.result.is_model_result=lambda:True
     await plugin.split_ordinary_reply(other);assert len(other.result.chain)==1
+
+async def test_authorized_group_can_discover_and_read_public_videos_without_consent(plugin):
+    from unittest.mock import AsyncMock
+    from test_services import BV
+    plugin.config.update(group_public_tools_enabled=True,bili_group_enabled=True)
+    plugin.group_bili=types.SimpleNamespace(
+        browse=AsyncMock(return_value={'videos':[{'bvid':BV,'previously_read':True}]}),
+        read=AsyncMock(return_value={'bvid':BV}),
+    )
+    event=Event(private=False,sender='member',admin=False)
+    result=json.loads(await plugin.bili_browse(event,'鲸鱼'))
+    assert result['videos']==[{'bvid':BV}]
+    assert json.loads(await plugin.bili_group_watch(event,BV))['bvid']==BV
+    assert event.get_extra('fish_bili_consent_request') is None
+    assert json.loads(await plugin.bili_browse(event,source='recommended'))['ok'] is False
+    plugin.config['allowed_group_sessions']=[]
+    assert json.loads(await plugin.bili_group_watch(event,BV))['ok'] is False
+    plugin.group_bili.read.assert_awaited_once()

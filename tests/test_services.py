@@ -174,8 +174,8 @@ async def test_http_rejects_unapproved_addresses(url):
 
 class BiliFake:
     def __init__(self,empty=False): self.calls=0; self.empty=empty
-    async def feed(self,limit): return [{'bvid':BV,'title':'<em>标题</em>','owner':{'name':'UP'}}]
-    async def search(self,keyword,limit): return await self.feed(limit)
+    async def feed(self,limit): return [{'bvid':BV,'title':'<em>标题</em>','duration':100,'owner':{'name':'UP'}}]
+    async def search(self,keyword,limit,*,page=1,order="relevance",duration="any"): return await self.feed(limit) if page==1 else []
     async def read(self,video_id):
         self.calls+=1
         return {'info':{'title':'标题','duration':100},'subtitle_status':'none' if self.empty else 'available',

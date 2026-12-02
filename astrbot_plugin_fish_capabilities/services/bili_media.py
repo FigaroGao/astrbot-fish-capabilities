@@ -39,8 +39,8 @@ class CommentMedia:
         if len(codes)>2:raise CapabilityError('单条B站评论最多两个站内表情。')
         if codes and not set(codes)<=set(await self.codes()):raise CapabilityError('使用了当前账号未确认可用的站内表情，请先查目录。')
 
-    def image(self,meme_id,_meme=None,_row=None):
-        if not self.config.get('bili_comment_image_enabled',False):raise CapabilityError('图库图片评论尚未启用。')
+    def image(self,meme_id,_meme=None,_row=None,*,feature='bili_comment_image_enabled'):
+        if not self.config.get(feature,False):raise CapabilityError('该功能的图库配图尚未启用。')
         if _row is None:
             raw=json.loads((self.library.root/'manifest.json').read_text(encoding='utf-8'))
             row=next((x for x in raw if x.get('id')==meme_id),None)
@@ -59,12 +59,12 @@ class CommentMedia:
             if img.getexif():raise CapabilityError('图片带EXIF元数据，未直接上传。')
         return meme
 
-    def images(self):
+    def images(self,*,feature='bili_comment_image_enabled'):
         images=[]
-        if self.config.get('bili_comment_image_enabled',False):
+        if self.config.get(feature,False):
             index={x.get('id'):x for x in json.loads((self.library.root/'manifest.json').read_text(encoding='utf-8'))}
             for meme in self.library.catalog():
-                try:item=self.image(meme.id,_meme=meme,_row=index.get(meme.id))
+                try:item=self.image(meme.id,_meme=meme,_row=index.get(meme.id),feature=feature)
                 except CapabilityError:continue
                 images.append({'meme_id':item.id,'description':item.description,'image_text':item.image_text})
         return images[:80]

@@ -87,3 +87,35 @@ test('device results keep successful and uncertain actions separate', () => {
  assert.equal(summarizeToolTurn(calls,required,'','timeout').state,'partial')
  assert.equal(summarizeToolTurn(new Map([['x',{...type,state:'failed'}]]),required,'DONE','completed').state,'tool_unconfirmed')
 })
+
+import { backgroundToolAllows, runBackgroundPlay } from '../index.js'
+test('background play can create project files but cannot use shell, phone, or parent paths', () => {
+ const cwd='/tmp/xiaojing-play-test'
+ assert.equal(backgroundToolAllows(cwd,{name:'write',arguments:{path:'index.html'}}),true)
+ for (const [name,path] of [['write','../plugin.py'],['read','/etc/passwd'],['bash','index.html'],['mcp__phone__tap','index.html']]) {
+   assert.equal(backgroundToolAllows(cwd,{name,arguments:{path}}),false)
+ }
+})
+
+test('background activity can finish in text or stop for difficulty without writing a file', async () => {
+ const session = {id:'idle'}
+ let listener, answer = '一道灯谜'
+ const ctx = {
+   get: () => ({resolve: async () => ({id:'default'}), mount: async () => {}}),
+   agentDefaultModel: {currentSelection: () => ({provider:'local',model:'test'})},
+   agents: {create: async () => ({agent: {session, followup(message) {
+     assert.match(message.content[0].text,/结果只回传给小鲸/)
+     assert.match(message.content[0].text,/正文.*照常返回/)
+     listener(session,{type:'assistant/message',data:{message:{content:[{type:'text',text:answer}]}}})
+     listener(session,{type:'turn/end',data:{reason:{kind:'completed'}}})
+   }}, dispose() {}})},
+   permissionPresets: {set: async () => {}},
+   tools: {guard: () => () => {}},
+   on: (_event, fn) => { listener=fn; return () => {} },
+ }
+ const cwd = '/tmp/xiaojing-play-test'
+ assert.deepEqual(await runBackgroundPlay(ctx,'想个灯谜',[],cwd),{state:'completed',text:'一道灯谜'})
+ assert.equal((await runBackgroundPlay(ctx,'必须产生文件', ['write'], cwd)).state,'tool_not_called')
+ answer = 'SKIP_DIFFICULTY'
+ assert.deepEqual(await runBackgroundPlay(ctx,'做一个太大的游戏',[],cwd),{state:'skipped_difficulty'})
+})

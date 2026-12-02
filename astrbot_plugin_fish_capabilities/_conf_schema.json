@@ -228,6 +228,11 @@
     "description": "具备图片能力的提供商ID；留空复用B站模型",
     "default": ""
   },
+  "group_public_tools_enabled": {
+    "description": "授权群可直接使用公开搜索、B站公开读取",
+    "type": "bool",
+    "default": false
+  },
   "bili_group_enabled": {
     "type": "bool",
     "description": "仅主人在授权群发起、确认后读取视频",
@@ -385,12 +390,27 @@
   },
   "bili_dynamic_post_enabled": {
     "type": "bool",
-    "description": "普通文字动态发送，必须独立审核，本地每天最多尝试1条，结果不确定不重发",
+    "description": "动态发送，须独立审核，结果不确定不重发",
     "default": false
+  },
+  "bili_dynamic_daily_limit": {
+    "type": "int",
+    "description": "动态每日上限，0 为不设本地每日上限",
+    "default": 1
   },
   "bili_dynamic_auto_enabled": {
     "type": "bool",
-    "description": "自主碎碎念：9至23点每小时最多按新私聊语境判断一次，可保持安静，发布仍受审核和每日1条限制",
+    "description": "自主选择是否发布碎碎念、原创故事或图文动态，公开前独立审核",
+    "default": false
+  },
+  "novels_enabled": {
+    "type": "bool",
+    "description": "独立小说书架，主人私聊按章读，空闲时可自主选读",
+    "default": false
+  },
+  "novel_fanqie_enabled": {
+    "type": "bool",
+    "description": "启用张老师番茄书源，按需读取目录标记为免费的章节",
     "default": false
   },
   "forward_records_enabled": {

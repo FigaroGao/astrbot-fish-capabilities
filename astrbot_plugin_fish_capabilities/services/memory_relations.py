@@ -50,4 +50,3 @@ def expand(cold,scope,persona,query,excerpts,limit=2):
         item.update(relation_basis='shared_literal_entity',importance=row['importance'],retrieval_score=round(score,4),current_validity='unverified')
         ranked.append(item)
     return sorted(ranked,key=lambda x:(-x['retrieval_score'],x['id']))[:limit]
-

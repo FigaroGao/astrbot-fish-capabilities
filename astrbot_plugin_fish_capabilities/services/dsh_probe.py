@@ -50,7 +50,7 @@ class ProbeState:
             self.last_seen=time.time()
             with self.lock:
                 capabilities = body.get('capabilities')
-                self.analysis_supported = {name for name in ('analysis', 'apps', 'search', 'delegate', 'toolbox', 'source_draft') if isinstance(capabilities, list) and name in capabilities}
+                self.analysis_supported = {name for name in ('analysis', 'apps', 'search', 'delegate', 'toolbox', 'source_draft', 'background_play') if isinstance(capabilities, list) and name in capabilities}
                 if self.analysis and self.analysis['job']['kind'] in self.analysis_supported and not self.analysis['claimed']:
                     self.analysis['claimed'] = True
                     return 200, {'job': self.analysis['job']}
@@ -61,15 +61,19 @@ class ProbeState:
                     task, result = self.analysis, body['analysis']
                     if not task or not task['claimed'] or body.get('id') != task['job']['id']:
                         return 409, {}
-                    if not isinstance(result, dict) or result.get('state') not in (
+                    background_skip = task['job']['kind'] == 'background_play' and isinstance(result, dict) and result.get('state') == 'skipped_difficulty'
+                    if not background_skip and (not isinstance(result, dict) or result.get('state') not in (
                         'completed', 'failed', 'timeout', 'model_unavailable', 'session_error', 'tool_failed', 'tool_not_called', 'partial', 'tool_unconfirmed', 'search_unavailable', 'search_provider_failed', 'preset_unavailable'
-                    ):
+                    )):
                         return 400, {}
                     clean = {'state': result['state']}
                     if clean['state'] == 'completed':
                         if not isinstance(result.get('text'), str) or not 1 <= len(result['text']) <= 3000:
                             return 400, {}
                         clean['text'] = result['text']
+                    workspace = result.get('workspace')
+                    if task['job']['kind'] == 'background_play' and isinstance(workspace,str) and re.fullmatch(r'xiaojing-play-[A-Za-z0-9]{6}',workspace):
+                        clean['workspace'] = workspace
                     if 'tools' in result:
                         clean['tools'] = tool_receipts(result['tools'])
                     if clean['state'] in ('partial', 'tool_unconfirmed'):
@@ -140,6 +144,13 @@ class ProbeService:
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True,name='xiaojing-dsh-probe')
         self.thread.start()
         return True
+    def supports(self, kind):
+        if not self.server:
+            return False
+        state = self.state
+        with state.lock:
+            return kind in state.analysis_supported and time.time() - state.last_seen <= 35
+
     async def analyze(self, text, timeout=42, *, kind='analysis'):
         if not self.server:
             return {'state': 'offline'}

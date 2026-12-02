@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from .policy import CapabilityError
 
-
+TICK_GRACE_SECONDS = 60
 
 class Timetable:
     def __init__(self, path, actions, timeline=None, clock=time.time, gate=None, config=None):
@@ -125,11 +125,13 @@ class Timetable:
         if self.lock.locked():return
         async with self.lock:
             now=datetime.fromtimestamp(self.clock(),local_zone(self.config))
+            # Search the current tick's window, excluding an entire missed minute.
+            earliest=now-timedelta(seconds=TICK_GRACE_SECONDS)+timedelta.resolution
             with self.db() as db:
                 rows=db.execute('SELECT id,action,timing,args,revision FROM tasks WHERE enabled=1').fetchall()
             for ident,action,timing,args,revision in rows:
-                due=self.trigger(timing).get_next_fire_time(None,now-timedelta(seconds=59))
-                if due is None or due>now or due<now-timedelta(seconds=59): continue
+                due=self.trigger(timing).get_next_fire_time(None,earliest)
+                if due is None or not earliest<=due<=now: continue
                 slot=due.isoformat()
                 with self.db() as db:
                     current=db.execute('SELECT enabled,revision FROM tasks WHERE id=?',(ident,)).fetchone()
@@ -212,7 +214,7 @@ class Timetable:
     def start(self, engine):
         self.engine=engine
         engine.add_job(self.tick,'cron',second=0,timezone=local_zone(self.config),id=self.job_id,replace_existing=True,
-                       coalesce=True,max_instances=1,misfire_grace_time=30)
+                       coalesce=True,max_instances=1,misfire_grace_time=TICK_GRACE_SECONDS)
 
     def stop(self):
         for task in list(self.running.values()):task.cancel()

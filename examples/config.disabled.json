@@ -138,5 +138,9 @@
   "style_learning_enabled": false,
   "style_learning_daily_limit": 4,
   "style_learning_provider_id": "",
-  "private_photo_wait_seconds": 0
+  "private_photo_wait_seconds": 0,
+  "bili_dynamic_daily_limit": 1,
+  "group_public_tools_enabled": false,
+  "novel_fanqie_enabled": false,
+  "novels_enabled": false
 }

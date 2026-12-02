@@ -195,7 +195,7 @@ async def test_repost_account_changed_during_review_does_not_switch_publisher(tm
 async def test_dynamic_image_bytes_and_text_are_jointly_reviewed(tmp_path):
     a,b,r,g,n,t,c=make(tmp_path);a.config['bili_dynamic_image_enabled']=True
     image=types.SimpleNamespace(sha256='fixture-sha',description='公开图',image_text='你好',path=Path('fixture.png'))
-    a.media=types.SimpleNamespace(image=lambda ident:image,library=types.SimpleNamespace(bytes_for=lambda m:b'fixture-image'))
+    a.media=types.SimpleNamespace(image=lambda ident, *, feature:image,library=types.SimpleNamespace(bytes_for=lambda m:b'fixture-image'))
     b.post_image=AsyncMock(return_value='999')
     assert (await a.post('今天很开心',meme_id='approved-id'))['submitted']
     assert r.gate.call_args.args[3]['image']['image_text']=='你好'
@@ -205,9 +205,9 @@ async def test_dynamic_image_bytes_and_text_are_jointly_reviewed(tmp_path):
 async def test_dynamic_image_changed_during_review_or_arbitrary_path_no_write(tmp_path):
     a,b,r,g,n,t,c=make(tmp_path);a.config['bili_dynamic_image_enabled']=True
     image=types.SimpleNamespace(sha256='old',description='公开图',image_text='你好',path=Path('fixture.png'))
-    a.media=types.SimpleNamespace(image=lambda ident:image,library=types.SimpleNamespace(bytes_for=lambda m:b'old'))
+    a.media=types.SimpleNamespace(image=lambda ident, *, feature:image,library=types.SimpleNamespace(bytes_for=lambda m:b'old'))
     b.post_image=AsyncMock()
-    r.gate.side_effect=lambda *args:setattr(a.media,'image',lambda ident:types.SimpleNamespace(sha256='new'))
+    r.gate.side_effect=lambda *args:setattr(a.media,'image',lambda ident, *, feature:types.SimpleNamespace(sha256='new'))
     with pytest.raises(CapabilityError):await a.post('看看',meme_id='approved-id')
     b.post_image.assert_not_called()
     a.config['bili_dynamic_image_enabled']=False
@@ -305,7 +305,7 @@ async def test_transport_rechecks_after_brain_queue_without_sdk_call(tmp_path,mo
 async def test_approved_dynamic_payload_roundtrip_preserves_image_hash(tmp_path):
     a,b,r,g,n,t,c=make(tmp_path);a.config['bili_dynamic_image_enabled']=True
     image=types.SimpleNamespace(sha256='old-image',description='公开图',image_text='你好',path=Path('fixture.png'))
-    a.media=types.SimpleNamespace(image=lambda ident:image,library=types.SimpleNamespace(bytes_for=lambda m:b'fixture'))
+    a.media=types.SimpleNamespace(image=lambda ident, *, feature:image,library=types.SimpleNamespace(bytes_for=lambda m:b'fixture'))
     b.post_image=AsyncMock(return_value='999');r.gate.side_effect=CapabilityError('pending review')
     with pytest.raises(CapabilityError):await a.post('公开文字',meme_id='approved')
     payload=r.gate.call_args.args[1]

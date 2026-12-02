@@ -27,11 +27,11 @@ async def test_completion_relative_cooldown_survives_new_instance(tmp_path):
  assert (await b.tick())['state']=='completed'
 
 @pytest.mark.parametrize('hour,awake',[(3,True),(4,False),(10,False),(11,True),(23,True)])
-async def test_sleep_boundary_does_not_judge(tmp_path,hour,awake):
+async def test_quiet_hours_still_offer_an_idle_decision(tmp_path,hour,awake):
  a=make(tmp_path,[{'action':'quiet'}],clock=lambda:stamp(hour))
  assert a.awake()==awake
- assert (await a.tick())['state']==('completed' if awake else 'sleeping')
- assert a.generate.called==awake
+ assert (await a.tick())['state']=='completed'
+ assert a.generate.called
 
 async def test_chain_max_three_and_no_repeat(tmp_path):
  a=make(tmp_path,[{'action':x,'continue':True} for x in ['shelf','review_notes','meme','learn']])
@@ -120,3 +120,64 @@ def test_upgrade_existing_timetable_adds_match_watch_once(plugin,monkeypatch):
  plugin.start_timetable();plugin.start_timetable()
  with plugin.timetable.db() as db:
   assert db.execute("SELECT count(*) FROM tasks WHERE action='matches_watch'").fetchone()[0]==1
+
+async def test_invitation_advances_once_during_quiet_hours(tmp_path):
+ now=[stamp(5)]
+ a=make(tmp_path,[{'action':'quiet'},{'action':'learn'}],clock=lambda:now[0])
+ assert (await a.tick())['state']=='completed'
+ a.invite()
+ now[0]+=120
+ assert (await a.tick())['steps'][0]['action']=='learn'
+ assert (await a.tick())['state']=='cooldown'
+
+async def test_quiet_hours_reject_contact_before_execution(tmp_path):
+ a=make(tmp_path,[{'action':'chat'}],clock=lambda:stamp(5))
+ assert (await a.tick())['state']=='quiet_hours_action_skipped'
+ a.execute.assert_not_awaited()
+
+async def test_new_video_can_wake_autonomy_without_an_invitation(tmp_path):
+ now=[stamp()]
+ a=make(tmp_path,[{'action':'quiet'},{'action':'learn'}],clock=lambda:now[0])
+ await a.tick()
+ now[0]+=60
+ a.offer_video_opportunity(17)
+ assert (await a.tick())['steps'][0]['action']=='learn'
+ a.offer_video_opportunity(17)
+ assert (await a.tick())['state']=='cooldown'
+
+async def test_autonomy_can_choose_background_play_at_night(tmp_path):
+ a=make(tmp_path,[{'action':'play','query':'写个海洋小故事'}],clock=lambda:stamp(5))
+ a.context.return_value={'background_play_available':True}
+ assert (await a.tick())['steps'][0]['action']=='play'
+ assert a.execute.await_args.args[:2]==('play','写个海洋小故事')
+
+async def test_autonomy_records_difficult_activity_without_executing(tmp_path):
+ a=make(tmp_path,[{'action':'play','query':'做完一整款游戏','difficulty':'too_hard','continue':True}])
+ a.context.return_value={'background_play_available':True}
+ assert (await a.tick())['steps']==[{'action':'play','state':'skipped_difficulty'}]
+ a.execute.assert_not_awaited()
+ assert a.recent_activity()[0]['steps']==[{'action':'play','outcome':'skipped_difficulty'}]
+
+async def test_completed_creative_activity_gets_its_own_chance_to_share(tmp_path):
+ work={'state':'completed','text':'小鲸写的故事'}
+ execute=AsyncMock(side_effect=[work,{'submitted':True}])
+ a=make(tmp_path,[{'action':'play'},{'action':'dynamic','query':'分享刚写的故事'}],execute)
+ a.context.return_value={'background_play_available':True,'dynamic_available':True}
+ assert [step['action'] for step in (await a.tick())['steps']]==['play','dynamic']
+ assert execute.await_args.args[2]['completed_steps'][0]['result']==work
+ assert '现在单独想一下' in a.generate.await_args.args[0]
+
+@pytest.mark.parametrize('hour', [5, 12, 22])
+async def test_novel_is_available_as_quiet_activity_all_day(tmp_path,hour):
+ a=make(tmp_path,[{'action':'novel','query':'local-book'}],clock=lambda:stamp(hour))
+ a.context.return_value={'novel_choices':[{'id':'local-book'}]}
+ assert (await a.tick())['steps'][0]['action']=='novel'
+ a.execute.assert_awaited_once()
+
+@pytest.mark.parametrize('hour,worth,expected', [(12,True,['novel','chat']),
+                                                  (12,False,['novel']), (5,True,['novel'])])
+async def test_novel_share_followup_requires_interest_and_awake_time(tmp_path,hour,worth,expected):
+ execute=AsyncMock(side_effect=[{'state':'reading','share_worthy':worth},{'state':'chose_silence'}])
+ a=make(tmp_path,[{'action':'novel','query':'local-book'},{'action':'chat'}],execute,lambda:stamp(hour))
+ a.context.return_value={'novel_choices':[{'id':'local-book'}]}
+ assert [step['action'] for step in (await a.tick())['steps']]==expected

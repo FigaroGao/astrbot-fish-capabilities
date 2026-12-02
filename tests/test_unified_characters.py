@@ -12,12 +12,12 @@ async def test_unified_profile_hot_edit_disable_archive_and_noncharacter_retenti
  other={'id':'map-1','title':'地图','aliases':['地图'],'text':'地图资料','source':'https://example.com'}
  manifest.write_text(json.dumps([agent,other]));a=CharacterAtlas(root)
  assert a.unify_knowledge(manifest)['moved']==1
- assert json.loads(manifest.read_text())==[other]
+ assert json.loads(manifest.read_text(encoding='utf-8'))==[other]
  assert a.unify_knowledge(manifest)['moved']==0
  manager=types.SimpleNamespace(retrieve=AsyncMock(return_value={'results':[]}))
  kb=PublicKnowledge(types.SimpleNamespace(kb_manager=manager),{'knowledge_names':['public']},manifest);kb.characters=a
  assert '最初知识' in (await kb.search('Demo'))['results'][0]['content']
- path=root/'cards/valorant.agent-1.json';doc=json.loads(path.read_text())
+ path=root/'cards/valorant.agent-1.json';doc=json.loads(path.read_text(encoding='utf-8'))
  doc['card']['knowledge'][0]['text']='纠正后的知识';path.write_text(json.dumps(doc))
  assert (await kb.search('示例'))['results'][0]['content']=='纠正后的知识'
  assert a.notes_for_text('示例')['cards'][0]['notes']==['纠正后的知识']

@@ -8,8 +8,10 @@ def test_exact_quote_not_last_answer():
     p=type('Plain',(),{})();p.text='这是之前那一条实际说过的话'
     q=type('Reply',(),{})();q.id='old';q.sender_id='bot';q.chain=[p];q.message_str='fallback'
     e=types.SimpleNamespace(get_sender_id=lambda:'owner',get_self_id=lambda:'bot',get_messages=lambda:[q],is_private_chat=lambda:True)
-    data=json.loads(reference(e,['owner']).split('\n')[1])
+    data=json.loads(reference(e,['owner'],'别的主动私聊').split('\n')[1])
     assert data['quoted_messages'][0]['text']==p.text
+    assert data['quoted_messages'][0]['speaker_role']=='assistant'
+    assert 'preceding_private_message' not in data
     assert data['quoted_messages'][0]['text_available']
     q.chain=[];q.message_str=''
     assert not json.loads(reference(e,['owner']).split('\n')[1])['quoted_messages'][0]['text_available']

@@ -1,4 +1,4 @@
-"""Read-only activity center, selected-live watch and reviewed daily text posts."""
+"""Read-only activity center, selected-live watch and reviewed public posts."""
 from .local_time import local_zone, zone_name
 from .brain import AttentionDeferred
 import asyncio
@@ -178,7 +178,7 @@ class BiliActivity:
             if meme_id:
                 self.enabled('bili_dynamic_image_enabled')
                 if not getattr(self,'media',None):raise CapabilityError('公开图库尚未配置。')
-                image=self.media.image(meme_id);image_data=self.media.library.bytes_for(image)
+                image=self.media.image(meme_id,feature="bili_dynamic_image_enabled");image_data=self.media.library.bytes_for(image)
                 if image_sha256 and image_sha256!=image.sha256:raise CapabilityError('批准后的图库图片已变化，请重新审核。')
             original=await asyncio.wait_for(self.backend.detail(repost_id),20) if repost_id else None
             source_fingerprint=hashlib.sha256(json.dumps(original,ensure_ascii=False,sort_keys=True).encode()).hexdigest() if original else ''
@@ -193,7 +193,7 @@ class BiliActivity:
             await self.identity()
             if image:
                 self.enabled('bili_dynamic_image_enabled')
-                fresh_image=self.media.image(meme_id)
+                fresh_image=self.media.image(meme_id,feature="bili_dynamic_image_enabled")
                 if fresh_image!=image or self.media.library.bytes_for(fresh_image)!=image_data:raise CapabilityError('图库图片或审核信息发生变化，请重新审核。')
             if repost_id:
                 self.enabled('bili_repost_enabled')
@@ -207,7 +207,7 @@ class BiliActivity:
                 db.execute('BEGIN IMMEDIATE')
                 if db.execute("SELECT 1 FROM bili_dynamic_posts WHERE account=? AND state IN ('pending','uncertain')",(account,)).fetchone():raise CapabilityError('已有动态发送结果不确定，暂停，不补发。')
                 if db.execute('SELECT 1 FROM bili_dynamic_posts WHERE id=?',(key,)).fetchone():raise CapabilityError('这条动态已尝试，不重复。')
-                if db.execute('SELECT 1 FROM bili_dynamic_posts WHERE account=? AND stamp>=?',(account,day)).fetchone():raise CapabilityError('配置时区今天已经尝试过一条动态。')
+                if self.daily_exhausted(db,account,day):raise CapabilityError('已达到配置的动态每日限制。')
                 db.execute('INSERT INTO bili_dynamic_posts VALUES(?,?,?,?,?,?)',(key,account,now,'pending','',text))
             try:
                 sending=self.backend.repost(repost_id,text) if repost_id else self.backend.post_image(text,image_data,image.path.suffix[1:]) if image else self.backend.post(text)
@@ -229,6 +229,29 @@ class BiliActivity:
         self.enabled('bili_activity_enabled')
         with self.reader.connect() as db:rows=db.execute('SELECT stamp,state,receipt,text FROM bili_dynamic_posts WHERE account=? ORDER BY stamp DESC LIMIT 3',(self.account(),)).fetchall()
         return {'items':[{'at':r[0],'state':r[1],'text':r[3],'url':'https://t.bilibili.com/'+r[2] if r[2] else None} for r in rows],'instruction':'本地发送记录，submitted只是提交回执，不证明公开可见；pending/uncertain不自动补发。'}
+
+    def daily_exhausted(self,db,account,day):
+        cap=int(self.config.get('bili_dynamic_daily_limit',1))
+        return cap>0 and db.execute('SELECT COUNT(*) FROM bili_dynamic_posts WHERE account=? AND stamp>=?',(account,day)).fetchone()[0]>=cap
+
+    async def publish_draft(self,context):
+        self.enabled('bili_dynamic_post_enabled')
+        if not self.config.get('bili_dynamic_auto_enabled',False):return {'state':'manual_only'}
+        images=[]
+        if self.config.get('bili_dynamic_image_enabled',False) and getattr(self,'media',None):
+            try:images=await asyncio.to_thread(self.media.images,feature='bili_dynamic_image_enabled')
+            except (OSError,ValueError):pass
+        try:
+            result=await self.generate(dict(context,dynamic_images=images))
+            if not isinstance(result,dict) or result.get('post') is not True:return {'state':'chose_silence'}
+            text=result.get('text')
+            if not isinstance(text,str) or not 1<=len(text.strip())<=180:raise CapabilityError('动态草稿长度不合适。')
+            meme_id=result.get('meme_id')
+            if meme_id and not any(meme_id==image['meme_id'] for image in images):
+                return {'state':'image_not_in_catalog'}
+            return await self.post(text.strip(),source='autonomous',meme_id=meme_id or '')
+        except CapabilityError:return {'state':'not_posted_or_awaiting_review'}
+        except Exception:return {'state':'draft_failed'}
 
     async def think(self):
         self.enabled('bili_dynamic_post_enabled')
@@ -253,7 +276,7 @@ class BiliActivity:
         with self.reader.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             day=local.replace(hour=0,minute=0,second=0,microsecond=0).timestamp()
-            if db.execute('SELECT 1 FROM bili_dynamic_posts WHERE account=? AND stamp>=?',(self.account(),day)).fetchone():return {'state':'daily_limit'}
+            if self.daily_exhausted(db,self.account(),day):return {'state':'daily_limit'}
             previous=db.execute('SELECT MAX(activity) FROM bili_dynamic_thoughts WHERE account=?',(self.account(),)).fetchone()[0]
             if not activity or (previous is not None and activity<=previous):return {'state':'no_new_context'}
             slot=timing['slot']
@@ -261,14 +284,7 @@ class BiliActivity:
             last=db.execute('SELECT MAX(stamp) FROM bili_dynamic_thoughts WHERE account=?',(self.account(),)).fetchone()[0]
             if last is not None and now-last<timing['interval_seconds']:return {'state':'already_thought'}
             db.execute('INSERT INTO bili_dynamic_thoughts VALUES(?,?,?,?,?)',(self.account(),slot,now,activity,'reserved'))
-        try:
-            result=await self.generate(dict(context,current_local_time=local.isoformat(),posting_is_optional=True))
-            if not isinstance(result,dict) or result.get('post') is not True:return {'state':'chose_silence'}
-            text=result.get('text')
-            if not isinstance(text,str) or not 1<=len(text.strip())<=180:raise CapabilityError('动态草稿长度不合适。')
-            return await self.post(text.strip(),source='autonomous')
-        except CapabilityError:return {'state':'not_posted_or_awaiting_review'}
-        except Exception:return {'state':'draft_failed'}
+        return await self.publish_draft(dict(context,current_local_time=local.isoformat(),posting_is_optional=True))
     async def run(self):
         while True:
             await asyncio.sleep(poll_delay(self.config))

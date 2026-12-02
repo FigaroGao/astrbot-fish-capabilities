@@ -34,6 +34,15 @@ def plain(value) -> str:
     return html.unescape(re.sub('<[^>]*>','',str(value or '')))[:1500]
 
 
+SEARCH_ORDER = {
+    'relevance': 'TOTALRANK', 'views': 'CLICK', 'newest': 'PUBDATE',
+    'danmaku': 'DM', 'favorites': 'STOW', 'comments': 'SCORES',
+}
+SEARCH_DURATION = {'any': -1, 'under_10': 10, '10_to_30': 30, '30_to_60': 60, 'over_60': 61}
+SEARCH_DURATION_BOUNDS = {'under_10': (0,600), '10_to_30': (600,1800),
+                          '30_to_60': (1800,3600), 'over_60': (3600,float('inf'))}
+
+
 class BiliBackend:
     """Use the same maintained Python library as dsh-bili-scroll's MCP vendor.
 
@@ -66,11 +75,12 @@ class BiliBackend:
         if str(data.get('mid'))!=str(credential.dedeuserid):raise CapabilityError('推荐流没有匹配当前登录账号，未声称取得个性化推荐。')
         return [row for row in data.get('item',[]) if row.get('goto')=='av' and row.get('bvid') and not row.get('business_info')][:limit]
 
-    async def search(self, keyword: str, limit: int):
+    async def search(self, keyword: str, limit: int, *, page: int = 1, order="relevance", duration="any"):
         from bilibili_api import search
         data=await search.search_by_type(keyword=keyword,search_type=search.SearchObjectType.VIDEO,
-                                         page=1,order_type=search.OrderVideo.TOTALRANK)
-        return data.get('result',[])[:limit]
+                                         page=page,page_size=limit,time_range=SEARCH_DURATION[duration],
+                                         order_type=search.OrderVideo[SEARCH_ORDER[order]])
+        return (data.get('result') or [])[:limit]
 
     async def audio_stream(self,video_id,info):
         from bilibili_api import video
@@ -205,9 +215,10 @@ class BiliReader:
             db.close()
 
     @staticmethod
-    def compact(items):
+    def compact(items, *, include_long=False):
         output=[]
         for item in items:
+            if not isinstance(item,dict):continue
             try: video_id=bvid(str(item.get('bvid','')))
             except CapabilityError: continue
             duration=item.get('duration')
@@ -216,7 +227,7 @@ class BiliReader:
                     parts=duration.split(':');seconds=0
                     for part in parts:seconds=seconds*60+int(part)
                 else:seconds=float(duration or 0)
-                if seconds>600:continue
+                if seconds>600 and not include_long:continue
             except (ValueError,TypeError):seconds=0
             output.append({'bvid':video_id,'title':plain(item.get('title')),'author':plain(item.get('author') or (item.get('owner') or {}).get('name')),
                            'description':plain(item.get('description') or item.get('desc'))[:300],
@@ -226,26 +237,49 @@ class BiliReader:
                            'url':'https://www.bilibili.com/video/'+video_id})
         return output
 
-    async def browse(self, keyword: str = '', limit: int = 5, source: str = 'auto'):
+    async def browse(self, keyword: str = '', limit: int = 5, source: str = 'auto', *,
+                     readable_only=False, exclude=(), page=1, order="relevance", duration="any"):
         bounded_int(limit,1,6,'候选视频数')
+        keyword=' '.join(keyword.split())
+        bounded_int(page,1,3,'搜索页码')
         if len(keyword)>80: raise CapabilityError('搜索关键词过长。')
         if source not in ('auto','recommended','popular'):raise CapabilityError('候选来源只能是auto、recommended或popular。')
         if keyword.strip() and source!='auto':raise CapabilityError('有关键词时走搜索，请用source=auto。')
+        if order not in SEARCH_ORDER or duration not in SEARCH_DURATION:
+            raise CapabilityError('搜索排序或时长范围不支持。')
+        if not keyword and (order != 'relevance' or duration != 'any' or page != 1):
+            raise CapabilityError('搜索筛选需要关键词。')
+        if readable_only and duration == 'any':
+            duration = 'under_10'
         mode='search' if keyword.strip() else ('account_homepage' if source=='recommended' or (source=='auto' and self.recommendation_enabled) else 'public_popular')
         try:
-            request=self.backend.search(keyword,20) if mode=='search' else (self.backend.recommend(20) if mode=='account_homepage' else self.backend.feed(20))
+            if mode=='search':
+                filters = {}
+                if page != 1:filters['page'] = page
+                if order != 'relevance':filters['order'] = order
+                if duration != 'any':filters['duration'] = duration
+                request=self.backend.search(keyword,20,**filters)
+            else:
+                request=self.backend.recommend(20) if mode=='account_homepage' else self.backend.feed(20)
             items=await asyncio.wait_for(request,25)
         except Exception as exc:
             raise CapabilityError('B站候选读取失败，可能需要登录、网络恢复或遇到接口限制；没有绕过验证，也没有用热门冒充账号推荐。') from exc
-        rows=[];seen=set()
-        for row in self.compact(items):
+        rows=[];seen=set(exclude)
+        for row in self.compact(items,include_long=mode=='search' and not readable_only):
+            if readable_only and not 0 < row['duration'] <= 600:continue
+            if mode=='search' and duration in SEARCH_DURATION_BOUNDS:
+                lower, upper = SEARCH_DURATION_BOUNDS[duration]
+                if not lower < row['duration'] <= upper:continue
             if row['bvid'] in seen:continue
             seen.add(row['bvid'])
+            row['deep_read_eligible']=0 < row['duration'] <= 600
             row['previously_read']=bool(self.memory.search(row['bvid'],1)['memories'])
             rows.append(row)
             if len(rows)>=limit:break
-        return {'videos':rows,'mode':mode,
-                'instruction':'这是候选列表，不代表看过。account_homepage是小鲸登录账号的首页，search是关键词搜索，public_popular是公开热门，不能混称。按自己的兴趣先选一条深读，优先未读，不要求主人代选。没有自动播放、曝光上报、点赞或投币；读取候选不保证平台据此更新兴趣。'}
+        return {'videos':rows,'mode':mode,'search_page':page if mode=='search' else None,
+                'scan_count':len(items),'order':order if mode=='search' else None,
+                'duration_filter':duration if mode=='search' else None,
+                'instruction':'这是候选列表，不代表看过。account_homepage是小鲸登录账号的首页，search是关键词搜索，public_popular是公开热门，不能混称。搜索可列出长视频；仅deep_read_eligible的视频可直接深读。按自己的兴趣先选一条深读，优先未读，不要求主人代选。没有自动播放、曝光上报、点赞或投币；读取候选不保证平台据此更新兴趣。'}
 
     @asynccontextmanager
     async def reading_slot(self):

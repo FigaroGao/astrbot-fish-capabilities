@@ -119,6 +119,28 @@ async def test_autonomous_post_is_reviewed_and_not_repeated_same_day(tmp_path):
     await a.think();assert len(b.sent)==1 and r.gate.call_args.args[0]=='dynamic'
     c['at']+=3600;t[0]+=3600;assert (await a.think())['state']=='daily_limit';assert g.await_count==1
 
+async def test_unlimited_dynamics_can_publish_distinct_reviewed_posts_same_day(tmp_path):
+    a,b,r,g,n,t,c=make(tmp_path)
+    a.config['bili_dynamic_daily_limit']=0
+    for draft in ('原创故事：鲸在深海捡到一颗星。','记下另一个小灵感。'):
+        g.return_value={'post':True,'text':draft}
+        assert (await a.publish_draft({'original_work':draft}))['submitted']
+    assert len(b.sent)==r.gate.await_count==2
+    assert (await a.publish_draft({}))['state']=='not_posted_or_awaiting_review'
+    assert len(b.sent)==2
+
+async def test_dynamic_draft_passes_only_catalog_image_to_publication(tmp_path):
+    a,b,r,g,n,t,c=make(tmp_path)
+    a.config['bili_dynamic_image_enabled']=True
+    a.media=types.SimpleNamespace(images=lambda **kwargs:[{'meme_id':'whale'}])
+    a.post=AsyncMock(return_value={'submitted':True})
+    g.return_value={'post':True,'text':'深海小故事。','meme_id':'unknown'}
+    assert (await a.publish_draft({}))['state']=='image_not_in_catalog'
+    a.post.assert_not_awaited()
+    g.return_value['meme_id']='whale'
+    assert (await a.publish_draft({}))['submitted']
+    a.post.assert_awaited_once_with('深海小故事。',source='autonomous',meme_id='whale')
+
 
 async def test_quiet_hours_do_not_call_model(tmp_path):
     a,b,r,g,n,t,c=make(tmp_path);t[0]+=14*3600

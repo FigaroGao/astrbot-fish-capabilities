@@ -94,3 +94,43 @@ async def test_self_directed_can_decline_with_cross_session_history(tmp_path):
 def test_personal_video_topic_invitation(text,wanted):
     from astrbot_plugin_fish_capabilities.services.companionship import wants_video_topic
     assert wants_video_topic(text)==wanted
+
+async def test_search_keeps_long_matches_but_scroll_moves_to_readable_next_page(tmp_path):
+    long_bv, short_bv = 'BV0000000001', 'BV0000000002'
+    backend = BiliFake()
+    backend.search = AsyncMock(side_effect=lambda _keyword, _limit, page=1, **filters: [
+        {'bvid':long_bv,'title':'鲸鱼纪录片','duration':'25:00'},
+    ] if page == 1 else [{'bvid':short_bv,'title':'鲸鱼科普','duration':'4:00'}])
+    reader = BiliReader(tmp_path/'b.db',backend)
+    matches = await reader.browse('鲸鱼')
+    assert matches['videos'][0]['bvid'] == long_bv
+    assert matches['videos'][0]['deep_read_eligible'] is False
+    reader.read = AsyncMock(return_value={'bvid':short_bv,'title':'鲸鱼科普'})
+    generate = AsyncMock(side_effect=[json.dumps({'bvids':[short_bv]}),json.dumps({'continue':False})])
+    duty = BiliDuty(reader,types.SimpleNamespace(),{},generate,AsyncMock())
+    packets, reason = await duty.self_directed('鲸鱼')
+    assert [row['bvid'] for row in packets] == [short_bv]
+    assert reason == 'chose_stop_after_read'
+    assert backend.search.await_args.kwargs == {'page':2, 'duration':'under_10'}
+
+async def test_bili_search_sends_duration_and_danmaku_filters_to_backend(tmp_path):
+    backend=BiliFake()
+    backend.search=AsyncMock(return_value=[{'bvid':BV,'duration':'4:00'},{'bvid':'BV0000000002','duration':'25:00'}])
+    reader=BiliReader(tmp_path/'b.db',backend)
+    result=await reader.browse('鲸鱼',order='danmaku',duration='under_10')
+    backend.search.assert_awaited_once_with('鲸鱼',20,order='danmaku',duration='under_10')
+    assert [row['bvid'] for row in result['videos']]==[BV]
+
+async def test_self_directed_can_switch_sort_without_owner_instruction(tmp_path):
+    backend=BiliFake()
+    alternative='BV0000000042'
+    backend.search=AsyncMock(side_effect=lambda _query, _limit, **filters: [
+        {'bvid':alternative if filters.get('order')=='danmaku' else BV,'duration':'4:00'}])
+    reader=BiliReader(tmp_path/'b.db',backend)
+    reader.read=AsyncMock(return_value={'bvid':alternative,'title':'新候选'})
+    generate=AsyncMock(side_effect=[json.dumps({'bvids':[],'next_order':'danmaku'}),
+        json.dumps({'bvids':[alternative]}),json.dumps({'continue':False})])
+    duty=BiliDuty(reader,types.SimpleNamespace(),{},generate,AsyncMock())
+    packets,_=await duty.self_directed('鲸鱼')
+    assert [p['bvid'] for p in packets]==[alternative]
+    assert backend.search.await_args.kwargs=={'order':'danmaku','duration':'under_10'}

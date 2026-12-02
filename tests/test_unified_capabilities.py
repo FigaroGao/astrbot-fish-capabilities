@@ -4,7 +4,7 @@ import json
 import sqlite3
 from datetime import datetime
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 import pytest
 from astrbot_plugin_fish_capabilities.services.timetable import Timetable
 from astrbot_plugin_fish_capabilities.services.local_time import local_zone
@@ -34,6 +34,19 @@ async def test_schedule_survives_restart_and_never_duplicates(tmp_path):
     assert a.await_count==1
     assert other.list()['tasks'][0]['id']==ident
     assert other.list()['tasks'][0]['last_run'][1]=='completed'
+
+@pytest.mark.parametrize('delay,expected',[(40,1),(59.9,1),(60,0)])
+async def test_schedule_late_tick_runs_only_current_minute(tmp_path,delay,expected):
+    t,action,clock=board(tmp_path)
+    engine=Mock()
+    t.start(engine)
+    assert engine.add_job.call_args.kwargs['misfire_grace_time']==60
+    t.put('提醒','reminder','30 16 * * *',{'text':'喝水'})
+    clock[0]+=delay
+    for _ in range(2):
+        await t.tick()
+        await t.drain()
+    assert action.await_count==expected
 
 async def test_pause_resume_cancel_and_update(tmp_path):
     t,a,c=board(tmp_path);ident=t.put('提醒','reminder','30 16 * * *',{'text':'喝水'})['task_id']

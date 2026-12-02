@@ -60,6 +60,7 @@ TOOL_FEATURES['fish_bili_follow']='bili'
 TOOL_FEATURES['fish_valorant_insights']='valorant'
 TOOL_FEATURES['fish_valorant_shop_notes']='valorant_shop'
 TOOL_FEATURES['fish_meme_wiki']='knowledge'
+TOOL_FEATURES['fish_novels']='novels'
 GROUP_FEATURES.add('group_learning')
 FEATURE_ACCESS = {feature:('authorized_group_or_owner_private' if feature in GROUP_FEATURES else 'owner_private')
                   for feature in set(TOOL_FEATURES.values())}
